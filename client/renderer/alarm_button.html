@@ -158,6 +158,14 @@ html, body {
     if (!wasDrag) handleClick();
   });
 
+  // ── Ctrl+F8 shortcut: one press sends the alarm (no "TAP AGAIN" step) ──
+  api.onPanicHotkey(() => {
+    if (isFiring || sentSolidTimer) return;   // same locks as the mouse click
+    clearStatus();
+    disarm();
+    fireAlarm();
+  });
+
   // ── Click: arm → confirm → fire ──────────────────────────────────
   function handleClick() {
     if (isFiring || sentSolidTimer) return;   // solid after a send = locked, no new alarm

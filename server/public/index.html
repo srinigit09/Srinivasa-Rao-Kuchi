@@ -1027,6 +1027,17 @@ setInterval(async () => {
   } catch { /* server restarting - try again next time */ }
 }, 30 * 60 * 1000);
 
+// Idle timeout: after 5 minutes without mouse / keyboard / touch activity the Admin UI closes and the
+// login window is shown again (logout() closes this window). The server itself keeps running.
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+let _lastActivity = Date.now();
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(ev =>
+  document.addEventListener(ev, () => { _lastActivity = Date.now(); }, { capture: true, passive: true }));
+// Wall-clock comparison, so a PC that slept past the limit is also signed out as soon as it wakes
+setInterval(() => {
+  if (token && Date.now() - _lastActivity >= IDLE_TIMEOUT_MS) sessionExpired();
+}, 5000);
+
 function logout() {
   token = '';
   localStorage.removeItem('adminToken');

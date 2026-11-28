@@ -23,4 +23,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onAlarmAcked    : (cb)  => ipcRenderer.on('alarm-acked',         (_, d) => cb(d)),
   onColourChange  : (cb)  => ipcRenderer.on('alert-colour-change', (_, d) => cb(d)),
   onSolidChange   : (cb)  => ipcRenderer.on('alert-solid-change',  (_, d) => cb(d)),
+  onPanicHotkey   : (cb)  => ipcRenderer.on('panic-hotkey',        () => cb()),
 });

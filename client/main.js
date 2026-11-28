@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, dialog, powerMonitor, Notification, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, dialog, powerMonitor, Notification, shell, globalShortcut } = require('electron');
 const brand = require('./brand');
 const path   = require('path');
 const fs     = require('fs');
@@ -1236,6 +1236,15 @@ if (!gotLock) startupTrace('exit: another copy is already running for this user'
 app.whenReady().then(() => {
   if (!gotLock) return;   // duplicate instance is quitting — must not touch config or create a tray
   initConfigDir();
+
+  // Ctrl+F8 = same as clicking the PANIC button with the mouse (first press arms, second press sends).
+  // Registered globally so it works even when the small button window does not have focus.
+  try {
+    const ok = globalShortcut.register('Control+F8', () => {
+      if (alarmButton && !alarmButton.isDestroyed()) alarmButton.webContents.send('panic-hotkey');
+    });
+    if (!ok) console.warn('[Alarm] Ctrl+F8 shortcut could not be registered (already used by another program)');
+  } catch (e) { console.warn('[Alarm] Ctrl+F8 shortcut registration failed:', e.message); }
   startupTrace(`started (configured=${!!(loadConfig() && loadConfig().token)})`);
   hideDock();
   ensureWindowsFirewallRule();
@@ -1384,6 +1393,8 @@ app.on('activate', () => {
 
 // Keep alive in tray even when all windows are closed
 app.on('window-all-closed', () => { /* intentionally empty — stay in tray */ });
+
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
 
 app.on('before-quit', () => {
   isQuitting = true;              // prevent disconnect dialog when we initiated the quit
