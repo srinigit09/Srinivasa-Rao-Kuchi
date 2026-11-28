@@ -42,6 +42,7 @@ supabase secrets set MSG91_TEMPLATE_ID=...
 supabase functions deploy admin-session
 supabase functions deploy send-otp
 supabase functions deploy verify-otp
+supabase functions deploy verify-phone
 ```
 
 Never commit these values. This repo is public.
@@ -58,6 +59,10 @@ Run [`supabase/migrations/secure_login.sql`](supabase/migrations/secure_login.sq
 - **scrambles every existing password** (the old ones followed a public formula)
 
 Existing logged-in users stay logged in until their session expires, then sign in again with an OTP.
+
+Then run [`supabase/migrations/phone_verification.sql`](supabase/migrations/phone_verification.sql) the same way
+(after `secure_login.sql`). It makes `profiles.phone_number` writable only by the server and the admin, and adds
+the `require_phone_verification` setting (default off).
 
 ### 1.3 Supabase Auth settings (Dashboard → Authentication)
 
@@ -165,3 +170,31 @@ is also how you would notice it.
 **Existing data:** the admin account is a new account (it signs in by email), so rows owned by the old admin
 (buildings, tenants, payments, `owner_id` = the old admin's user id) are not visible to it automatically. Ask
 for the reassignment SQL before you switch over if the old admin owns data you want to keep.
+
+---
+
+## 7. Moving existing users from email to SMS login (safe order)
+
+Existing users own their data through their **email account**. A phone login for an unknown number creates a
+brand-new account with no data. To avoid that, every existing user first **verifies their mobile number inside
+the app while signed in**; the number is saved on their own profile, and SMS login later opens that same account.
+
+1. Set up MSG91 and deploy `send-otp`, `verify-otp` and `verify-phone` (sections 1 and 3). Keep
+   `login_mode = email`; nothing changes for users yet.
+2. Admin tab → Login Settings → **Mobile number verification → Required**.
+3. From their next app open, every non-admin user without a verified number sees "Verify your mobile number"
+   after logging in. They enter a number, get an SMS and confirm. The app opens once it is saved.
+4. Watch the count in the same card ("32 of 40 users have a verified mobile number") and the list of who is left.
+   Each client card shows the number as verified or not verified.
+5. When everyone is verified, switch **Login Method → SMS OTP**. Existing users sign in by SMS and land in their
+   own account with all their data. The admin keeps using email (long-press the 🏠 logo).
+
+Notes:
+- A number belongs to **one** account. If a user tries a number that is linked to another account, they are told
+  to contact you.
+- A user who can't receive SMS stays on the verify screen (they can sign out). You can set their number yourself in
+  the Supabase table editor: `update profiles set phone_number = '9XXXXXXXXX' where id = '...';` Only enter numbers
+  you know belong to that person.
+- Changing a verified number is done by you (same SQL, or set it to null so they verify a new one).
+- Rollback is simply `login_mode = email` and **Not required**. Nothing is deleted at any step.
+- New users who sign up by phone after the switch get a new account, as before.

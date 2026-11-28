@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -7,11 +7,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { COLORS } from '../constants';
 import { BuildingType } from '../types';
+import { supabase } from '../lib/supabase';
 
 // Auth
 import LoginScreen from '../screens/auth/LoginScreen';
 import OTPScreen from '../screens/auth/OTPScreen';
 import ProfileSetupScreen from '../screens/auth/ProfileSetupScreen';
+import VerifyPhoneScreen from '../screens/auth/VerifyPhoneScreen';
 
 // Main
 import DashboardScreen from '../screens/dashboard/DashboardScreen';
@@ -58,6 +60,7 @@ export type AuthStackParamList = {
   Login: undefined;
   OTP: { email?: string; phone?: string };
   ProfileSetup: { email?: string; phone?: string };
+  VerifyPhone: undefined;
 };
 
 export type MainTabParamList = {
@@ -205,11 +208,37 @@ const ProfileSetupNavigator = () => (
   </AuthStack.Navigator>
 );
 
+// Shown to a signed-in user who has no verified mobile number, while the admin requires one.
+const VerifyPhoneNavigator = () => (
+  <AuthStack.Navigator screenOptions={{ headerShown: false }}>
+    <AuthStack.Screen name="VerifyPhone" component={VerifyPhoneScreen} />
+  </AuthStack.Navigator>
+);
+
 export default function RootNavigator() {
   const { session, profile, loading } = useAuth();
   const needsProfileSetup = !!session && !!profile && !profile.full_name;
 
-  if (loading) {
+  // app_settings.require_phone_verification, read after login. null = not read yet.
+  // Fails open: if the setting can't be read, nobody is locked out of the app.
+  const [phoneRequired, setPhoneRequired] = useState<boolean | null>(null);
+  const userId = session?.user?.id;
+  useEffect(() => {
+    if (!userId) { setPhoneRequired(null); return; }
+    let cancelled = false;
+    supabase.from('app_settings').select('value').eq('key', 'require_phone_verification').maybeSingle()
+      .then(
+        ({ data }) => { if (!cancelled) setPhoneRequired((data as any)?.value === 'true'); },
+        () => { if (!cancelled) setPhoneRequired(false); },
+      );
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  const needsPhoneVerification =
+    !!session && !!profile && phoneRequired === true && profile.role !== 'admin' && !profile.phone_number;
+  const waitingForSetting = !!session && !!profile && phoneRequired === null;
+
+  if (loading || waitingForSetting) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color={COLORS.primary} />
@@ -219,7 +248,10 @@ export default function RootNavigator() {
 
   return (
     <NavigationContainer>
-      {!session ? <AuthNavigator /> : needsProfileSetup ? <ProfileSetupNavigator /> : <AppNavigator />}
+      {!session ? <AuthNavigator />
+        : needsPhoneVerification ? <VerifyPhoneNavigator />
+        : needsProfileSetup ? <ProfileSetupNavigator />
+        : <AppNavigator />}
     </NavigationContainer>
   );
 }

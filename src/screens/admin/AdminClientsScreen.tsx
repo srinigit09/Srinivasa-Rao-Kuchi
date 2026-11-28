@@ -56,8 +56,22 @@ export default function AdminClientsScreen() {
   const [editSubFrom, setEditSubFrom] = useState('');
   const [editSubTo, setEditSubTo] = useState('');
 
-  // Login method shown first on the login screen
+  // Login method shown on the login screen, and the phone-verification requirement
   const [loginMode, setLoginMode] = useState<LoginMode>('email');
+  const [requirePhone, setRequirePhone] = useState(false);
+
+  const saveRequirePhone = async (on: boolean) => {
+    const previous = requirePhone;
+    setRequirePhone(on);
+    const { error } = await supabase.from('app_settings').upsert(
+      { key: 'require_phone_verification', value: String(on) },
+      { onConflict: 'key' }
+    );
+    if (error) {
+      setRequirePhone(previous);
+      showAlert('Save Error', error.message);
+    }
+  };
 
   // Apply-to-all
   const [applyAllPlan, setApplyAllPlan] = useState<PlanName>('unlimited');
@@ -90,11 +104,12 @@ export default function AdminClientsScreen() {
     const { data } = await supabase
       .from('app_settings')
       .select('key, value')
-      .in('key', ['login_mode', 'subscription_model']);
+      .in('key', ['login_mode', 'subscription_model', 'require_phone_verification']);
     if (data) {
       const map: Record<string, string> = {};
       data.forEach((r: { key: string; value: string }) => { map[r.key] = r.value; });
       setLoginMode(map['login_mode'] === 'phone' ? 'phone' : 'email');
+      setRequirePhone(map['require_phone_verification'] === 'true');
       setSubscriptionModel((map['subscription_model'] as 'free' | 'paid') || 'free');
     }
   }, []);
@@ -302,6 +317,10 @@ export default function AdminClientsScreen() {
     }
   };
 
+  const nonAdminClients = clients.filter(c => c.role !== 'admin');
+  const unverifiedClients = nonAdminClients.filter(c => !c.phone_number);
+  const verifiedCount = nonAdminClients.length - unverifiedClients.length;
+
   const filtered = clients.filter(c => {
     const q = search.toLowerCase();
     return (
@@ -328,7 +347,11 @@ export default function AdminClientsScreen() {
               {isAdminRole && <Text style={styles.adminBadge}>ADMIN</Text>}
             </View>
             <Text style={styles.clientSub}>✉️ {item.email || 'No email'}</Text>
-            {item.phone ? <Text style={styles.clientSub}>📞 {item.phone}</Text> : null}
+            {item.phone_number
+              ? <Text style={styles.clientSub}>📞 {item.phone_number} ✓ verified</Text>
+              : item.phone
+                ? <Text style={styles.clientSub}>📞 {item.phone} (not verified)</Text>
+                : null}
             {item.dob ? <Text style={styles.clientSub}>🎂 DOB: {item.dob}</Text> : null}
             <Text style={styles.clientSub}>
               ⏳ Validity: {item.valid_until ? formatDate(item.valid_until) : '30 days'} {isExpired ? '(EXPIRED)' : ''}
@@ -429,6 +452,32 @@ export default function AdminClientsScreen() {
             );
           })}
         </View>
+
+        {/* Phone verification: every existing user links a verified mobile number before SMS login */}
+        <Text style={[styles.otpSettingLabel, { marginTop: 16 }]}>Mobile number verification</Text>
+        <Text style={styles.cardHint}>
+          {verifiedCount} of {nonAdminClients.length} users have a verified mobile number.
+          Turn this on to make every user verify one (by SMS) right after they log in. Do this, and wait until everyone is verified, before switching Login Method to SMS OTP. Needs the verify-phone function and MSG91.
+        </Text>
+        <View style={styles.planRow}>
+          {([true, false] as const).map((on) => (
+            <TouchableOpacity
+              key={String(on)}
+              style={[styles.planChip, requirePhone === on && styles.planChipActive]}
+              onPress={() => saveRequirePhone(on)}
+            >
+              <Text style={[styles.planChipText, requirePhone === on && styles.planChipTextActive]}>
+                {on ? 'Required' : 'Not required'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        {unverifiedClients.length > 0 && (
+          <Text style={[styles.cardHint, { marginTop: 10 }]}>
+            Not verified yet: {unverifiedClients.slice(0, 8).map(c => c.full_name || c.email || 'Unnamed').join(', ')}
+            {unverifiedClients.length > 8 ? ` and ${unverifiedClients.length - 8} more` : ''}
+          </Text>
+        )}
       </Card>
 
       {/* Subscription Model & Apply-to-all card */}

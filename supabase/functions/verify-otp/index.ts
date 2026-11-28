@@ -62,18 +62,34 @@ Deno.serve(async (req) => {
     }
     await admin.from('otp_attempts').delete().eq('kind', 'verify').eq('phone', phone);
 
-    // ── 3. Make sure the account exists (random password, never used) ───────
-    const email = `${phone}@rentease.app`;
-    const { error: createErr } = await admin.auth.admin.createUser({
-      email,
-      password: randomPassword(),
-      email_confirm: true,
-      user_metadata: { phone },
-    });
-    const alreadyExists = createErr && (createErr.code === 'email_exists' || createErr.status === 422);
-    if (createErr && !alreadyExists) {
-      console.error('verify-otp: createUser failed', createErr.message);
-      return json({ error: 'Login failed. Please try again.' }, 500);
+    // ── 3. Find the account for this number ─────────────────────────────────
+    // A number already verified inside the app (verify-phone) belongs to that user's existing
+    // account, so they sign in to it and keep their data. Only an unknown number gets a new
+    // "<phone>@rentease.app" account (random password, never used).
+    let email = `${phone}@rentease.app`;
+
+    const { data: owner } = await admin
+      .from('profiles').select('id').eq('phone_number', phone).maybeSingle();
+
+    if (owner) {
+      const { data: ownerUser, error: ownerErr } = await admin.auth.admin.getUserById(owner.id);
+      if (ownerErr || !ownerUser?.user?.email) {
+        console.error('verify-otp: linked account has no usable email', ownerErr?.message);
+        return json({ error: 'Login failed. Please contact the administrator.' }, 500);
+      }
+      email = ownerUser.user.email;
+    } else {
+      const { error: createErr } = await admin.auth.admin.createUser({
+        email,
+        password: randomPassword(),
+        email_confirm: true,
+        user_metadata: { phone },
+      });
+      const alreadyExists = createErr && (createErr.code === 'email_exists' || createErr.status === 422);
+      if (createErr && !alreadyExists) {
+        console.error('verify-otp: createUser failed', createErr.message);
+        return json({ error: 'Login failed. Please try again.' }, 500);
+      }
     }
 
     // ── 4. Mint a session from a one-time token ─────────────────────────────

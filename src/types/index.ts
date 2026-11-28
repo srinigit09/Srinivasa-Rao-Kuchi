@@ -67,6 +67,7 @@ export interface Profile {
   full_name: string | null;
   email?: string | null;
   phone: string | null;
+  phone_number?: string | null;   // verified by SMS (verify-phone); set only by the server or the admin
   dob?: string | null;
   role?: 'admin' | 'client';
   is_active?: boolean;

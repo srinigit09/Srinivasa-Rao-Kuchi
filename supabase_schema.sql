@@ -118,8 +118,9 @@ create policy "Allow update own or admin" on public.profiles
 create policy "Allow delete admin" on public.profiles
   for delete using (public.get_my_role() = 'admin');
 
--- Block self-promotion: a non-admin user can't change role, active flag, validity or
--- subscription fields (on insert they get safe defaults). Service role / SQL editor are unaffected.
+-- Block self-promotion: a non-admin user can't change role, active flag, validity, the verified
+-- phone_number or subscription fields (on insert they get safe defaults). phone_number is set only by
+-- the verify-phone edge function or the admin. Service role / SQL editor are unaffected.
 create or replace function public.protect_profile_privileged_columns()
 returns trigger
 language plpgsql
@@ -135,6 +136,7 @@ begin
     new.role                        := 'client';
     new.is_active                   := true;
     new.valid_until                 := now() + interval '30 days';
+    new.phone_number                := null;
     new.subscription_plan           := 'unlimited';
     new.subscription_starts_at      := null;
     new.subscription_expires_at     := null;
@@ -144,6 +146,7 @@ begin
     new.role                        := old.role;
     new.is_active                   := old.is_active;
     new.valid_until                 := old.valid_until;
+    new.phone_number                := old.phone_number;
     new.subscription_plan           := old.subscription_plan;
     new.subscription_starts_at      := old.subscription_starts_at;
     new.subscription_expires_at     := old.subscription_expires_at;
@@ -587,14 +590,15 @@ drop policy if exists "Admin read all" on public.app_settings;
 drop policy if exists "Admin write" on public.app_settings;
 -- Logged-out users need login_mode to draw the login screen. Nothing else is public.
 create policy "Read public settings" on public.app_settings
-  for select using (key in ('login_mode', 'subscription_model'));
+  for select using (key in ('login_mode', 'subscription_model', 'require_phone_verification'));
 create policy "Admin read all" on public.app_settings for select using (public.get_my_role() = 'admin');
 create policy "Admin write"    on public.app_settings for all    using (public.get_my_role() = 'admin');
 
 -- Default settings (skips if key already exists)
 insert into public.app_settings (key, value) values
   ('login_mode',         'email'),   -- options: phone | email
-  ('subscription_model', 'free' )    -- options: free | paid
+  ('subscription_model', 'free' ),   -- options: free | paid
+  ('require_phone_verification', 'false')   -- 'true' = every user must verify a mobile number after login
 on conflict (key) do nothing;
 
 -- ============================================================
