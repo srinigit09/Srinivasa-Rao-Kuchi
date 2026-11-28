@@ -195,12 +195,19 @@ const AuthNavigator = () => (
   <AuthStack.Navigator screenOptions={{ headerShown: false }}>
     <AuthStack.Screen name="Login" component={LoginScreen} />
     <AuthStack.Screen name="OTP" component={OTPScreen} />
+  </AuthStack.Navigator>
+);
+
+// Shown once, to a signed-in user whose profile has no name yet.
+const ProfileSetupNavigator = () => (
+  <AuthStack.Navigator screenOptions={{ headerShown: false }}>
     <AuthStack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
   </AuthStack.Navigator>
 );
 
 export default function RootNavigator() {
-  const { session, loading } = useAuth();
+  const { session, profile, loading } = useAuth();
+  const needsProfileSetup = !!session && !!profile && !profile.full_name;
 
   if (loading) {
     return (
@@ -212,7 +219,7 @@ export default function RootNavigator() {
 
   return (
     <NavigationContainer>
-      {session ? <AppNavigator /> : <AuthNavigator />}
+      {!session ? <AuthNavigator /> : needsProfileSetup ? <ProfileSetupNavigator /> : <AppNavigator />}
     </NavigationContainer>
   );
 }

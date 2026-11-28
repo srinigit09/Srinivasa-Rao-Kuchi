@@ -10,45 +10,36 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { AuthStackParamList } from '../../navigation/RootNavigator';
 import { supabase } from '../../lib/supabase';
+import { callAuthFunction } from '../../lib/authFunctions';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import { COLORS } from '../../constants';
 import { showAlert } from '../../utils';
-import { Profile } from '../../types';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// AUTH DESIGN — single account per phone number, works across all 3 modes
+// LOGIN — OTP only, verified on the server.
 //
-// Every user (admin + clients) has ONE Supabase Auth account:
-//   email:    {phone}@rentease.app
-//   password: Ph#{phone}!RE2026   (synthetic, never shown to user)
+//   phone — send-otp edge function sends an SMS (MSG91); OTPScreen calls
+//           verify-otp, which checks the code and returns a session.
+//   email — Supabase sends a one-time code to the address; OTPScreen verifies it
+//           with supabase.auth.verifyOtp.
 //
-// Login modes only change how the user reaches that account:
-//   bypass  — phone + name → sign in directly (no OTP)
-//   phone   — phone → enter default OTP → sign in
-//   email   — email address → enter default OTP → sign in (email = auth email)
-//
-// Switching modes never breaks existing accounts.
+// app_settings.login_mode ('phone' | 'email') is set by the admin and decides the one
+// method every user sees. Users cannot switch. The admin signs in by email, so when the
+// mode is 'phone' a long-press on the logo opens the email form for the admin.
+// There is no password and no default OTP anywhere in the app.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PHONE_RE   = /^\d{10}$/;
-const EMAIL_RE   = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE      = /^[6-9]\d{9}$/;
+const EMAIL_RE      = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BIOMETRIC_KEY = 'rentease_biometric_enabled';
-const ADMIN_PHONE   = '8247873377';
-const SUPA_URL      = 'https://kauraxhcafonogggjhca.supabase.co';
 
-type LoginMode = 'bypass' | 'email' | 'phone';
-
-// Derive the canonical Supabase Auth credentials from a phone number
-const authCredentials = (phone: string) => ({
-  email: `${phone}@rentease.app`,
-  password: `Ph#${phone}!RE2026`,
-});
+type LoginMethod = 'phone' | 'email';
 
 const friendlyError = (msg: string): string => {
   const m = msg.toLowerCase();
   if (m.includes('fetch') || m.includes('network') || m.includes('networkerror') || m.includes('timeout') || m.includes('abort'))
-    return 'No internet connection. Please check your network and try again.';
+    return 'Could not reach the server. Please check your connection and try again.';
   if (m.includes('too many requests') || m.includes('rate limit'))
     return 'Too many attempts. Please wait a moment and try again.';
   return msg;
@@ -59,14 +50,10 @@ type Props = { navigation: NativeStackNavigationProp<AuthStackParamList, 'Login'
 export default function LoginScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
 
-  const [loginMode, setLoginMode]   = useState<LoginMode>('bypass');
-  const [modeLoaded, setModeLoaded] = useState(false);
-
-  // Bypass fields
-  const [bypassPhone,   setBypassPhone]   = useState('');
-  const [bypassName,    setBypassName]    = useState('');
-  const [bypassLoading, setBypassLoading] = useState(false);
-  const [bypassError,   setBypassError]   = useState<string | null>(null);
+  const [mode,         setMode]         = useState<LoginMethod>('email');   // set by the admin
+  const [adminEntry,   setAdminEntry]   = useState(false);                  // long-press on the logo
+  const method: LoginMethod = adminEntry ? 'email' : mode;
+  const [modeLoaded,   setModeLoaded]   = useState(false);
 
   // Email OTP fields
   const [email,        setEmail]        = useState('');
@@ -87,8 +74,8 @@ export default function LoginScreen({ navigation }: Props) {
 
   const loadLoginMode = async () => {
     const { data } = await supabase
-      .from('app_settings').select('value').eq('key', 'login_mode').single();
-    setLoginMode(((data as any)?.value as LoginMode) || 'bypass');
+      .from('app_settings').select('value').eq('key', 'login_mode').maybeSingle();
+    if ((data as any)?.value === 'phone') setMode('phone');
     setModeLoaded(true);
   };
 
@@ -114,170 +101,20 @@ export default function LoginScreen({ navigation }: Props) {
     } catch (e: any) { showAlert('Biometric Error', e.message); }
   };
 
-  // ── Shared: ensure a Supabase Auth account exists for a phone number ────────
-  // Uses the canonical email + password formula. If the account doesn't exist
-  // it's created silently. If a stale account exists (wrong password) it's
-  // deleted via the Admin API (service_role_key from app_settings) and recreated.
-  const ensureAccount = async (cleanPhone: string): Promise<{ userId: string } | { error: string }> => {
-    const { email: authEmail, password: authPwd } = authCredentials(cleanPhone);
-
-    // Try to sign in with canonical credentials first
-    const signIn = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-    if (!signIn.error && signIn.data?.user) {
-      return { userId: signIn.data.user.id };
-    }
-
-    // Sign-in failed — try to create the account
-    const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-      email: authEmail, password: authPwd,
-      options: { emailRedirectTo: undefined },
-    });
-
-    const alreadyExists = signUpErr?.message?.toLowerCase().includes('already registered')
-      || signUpErr?.message?.toLowerCase().includes('already been registered');
-
-    if (!signUpErr && signUpData?.user) {
-      // Fresh account created — sign in now
-      const si = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-      if (!si.error && si.data?.user) return { userId: si.data.user.id };
-      return { error: 'Account created but sign-in failed. Please try again.' };
-    }
-
-    if (alreadyExists) {
-      // Account exists but password doesn't match the canonical formula.
-      // Use service_role_key to delete and recreate it.
-      const { data: keyRow } = await supabase
-        .from('app_settings').select('value').eq('key', 'service_role_key').single();
-      const serviceKey = (keyRow as any)?.value ?? '';
-
-      if (!serviceKey) {
-        return {
-          error:
-            'Account conflict detected. Run this SQL once in Supabase Dashboard:\n\n' +
-            `DELETE FROM auth.users WHERE email LIKE '%${cleanPhone}%';`,
-        };
-      }
-
-      // List all auth users and delete any that match this phone
-      const listRes = await fetch(`${SUPA_URL}/auth/v1/admin/users?page=1&per_page=1000`, {
-        headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
-      });
-      if (listRes.ok) {
-        const { users } = await listRes.json();
-        const matches = (users ?? []).filter((u: any) =>
-          u.email === authEmail || u.email === cleanPhone
-        );
-        await Promise.all(matches.map((u: any) =>
-          fetch(`${SUPA_URL}/auth/v1/admin/users/${u.id}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
-          })
-        ));
-      }
-
-      // Recreate with canonical credentials
-      const { error: su2 } = await supabase.auth.signUp({
-        email: authEmail, password: authPwd,
-        options: { emailRedirectTo: undefined },
-      });
-      if (su2) return { error: friendlyError(su2.message) };
-
-      const si2 = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-      if (!si2.error && si2.data?.user) return { userId: si2.data.user.id };
-      return { error: 'Account reset but sign-in failed. Please try again.' };
-    }
-
-    return { error: friendlyError(signUpErr?.message ?? 'Login failed. Please try again.') };
-  };
-
-  // ── Shared: check profile status and upsert after successful auth ───────────
-  const finaliseLogin = async (
-    userId: string,
-    opts: { phone?: string; name?: string; email?: string }
-  ): Promise<{ error: string } | null> => {
-    const { data: existing } = await supabase
-      .from('profiles').select('*')
-      .eq('id', userId).single();
-    const profile = existing as Profile | null;
-
-    if (profile?.is_active === false) {
-      await supabase.auth.signOut();
-      return { error: 'Your account has been deactivated. Contact the administrator.' };
-    }
-    if (profile?.valid_until && new Date(profile.valid_until) < new Date()) {
-      await supabase.auth.signOut();
-      return { error: 'Your validity period has expired. Contact admin.' };
-    }
-
-    const isAdminPhone = opts.phone === ADMIN_PHONE;
-    const isNew        = !profile?.full_name;
-
-    await supabase.from('profiles').upsert({
-      id:           userId,
-      full_name:    opts.name  ?? profile?.full_name ?? '',
-      phone:        opts.phone ?? profile?.phone     ?? null,
-      phone_number: opts.phone ?? profile?.phone     ?? null,
-      email:        opts.email ?? profile?.email     ?? null,
-      role:         isAdminPhone ? 'admin' : (isNew ? 'client' : (profile?.role ?? 'client')),
-      is_active:    true,
-      ...(isNew && !isAdminPhone
-        ? { valid_until: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString() }
-        : {}),
-    }, { onConflict: 'id' });
-
-    return null; // success — RootNavigator detects session automatically
-  };
-
-  // ── BYPASS MODE ──────────────────────────────────────────────────────────────
-  const handleBypassLogin = async () => {
-    setBypassError(null);
-    const cleanPhone = bypassPhone.replace(/\D/g, '');
-    if (!PHONE_RE.test(cleanPhone)) { setBypassError('Please enter a valid 10-digit mobile number.'); return; }
-    if (!bypassName.trim())         { setBypassError('Please enter your name.');                      return; }
-
-    setBypassLoading(true);
-    try {
-      const result = await ensureAccount(cleanPhone);
-      if ('error' in result) { setBypassLoading(false); setBypassError(result.error); return; }
-
-      const err = await finaliseLogin(result.userId, { phone: cleanPhone, name: bypassName.trim() });
-      setBypassLoading(false);
-      if (err) showAlert('Login Error', err.error);
-      // On success: RootNavigator detects session → navigates to Dashboard
-    } catch (e: any) {
-      setBypassLoading(false);
-      setBypassError(friendlyError(e.message ?? 'Login failed.'));
-    }
-  };
-
-  // ── PHONE OTP MODE ───────────────────────────────────────────────────────────
+  // ── PHONE OTP ────────────────────────────────────────────────────────────────
   const handlePhoneOtp = async () => {
     setPhoneError(null);
     const clean = phone.replace(/\D/g, '');
     if (!PHONE_RE.test(clean)) { setPhoneError('Please enter a valid 10-digit mobile number.'); return; }
 
     setPhoneLoading(true);
-    try {
-      const { data: settingsRows } = await supabase
-        .from('app_settings').select('key, value').in('key', ['use_sms_gateway', 'default_otp']);
-      const sm: Record<string, string> = {};
-      (settingsRows ?? []).forEach((r: any) => { sm[r.key] = r.value; });
-
-      if (sm['use_sms_gateway'] === 'true') {
-        const { data, error } = await supabase.functions.invoke('send-otp', { body: { phone: clean } });
-        setPhoneLoading(false);
-        if (error || data?.error) { setPhoneError(data?.error ?? friendlyError(error?.message ?? 'Failed to send OTP.')); return; }
-      } else {
-        setPhoneLoading(false);
-      }
-      navigation.navigate('OTP', { phone: clean });
-    } catch (e: any) {
-      setPhoneLoading(false);
-      setPhoneError(friendlyError(e.message ?? 'Failed.'));
-    }
+    const { error } = await callAuthFunction('send-otp', { phone: clean });
+    setPhoneLoading(false);
+    if (error) { setPhoneError(friendlyError(error)); return; }
+    navigation.navigate('OTP', { phone: clean });
   };
 
-  // ── EMAIL OTP MODE ───────────────────────────────────────────────────────────
+  // ── EMAIL OTP ────────────────────────────────────────────────────────────────
   const handleEmailOtp = async () => {
     setEmailError(null);
     const clean = email.trim().toLowerCase();
@@ -285,16 +122,13 @@ export default function LoginScreen({ navigation }: Props) {
 
     setEmailLoading(true);
     try {
-      const { data: s } = await supabase.from('app_settings').select('value').eq('key', 'use_supabase_otp').single();
-      if ((s as any)?.value === 'true') {
-        const { error: otpErr } = await supabase.auth.signInWithOtp({ email: clean, options: { shouldCreateUser: true } });
-        if (otpErr) { setEmailLoading(false); setEmailError(friendlyError(otpErr.message)); return; }
-      }
+      const { error } = await supabase.auth.signInWithOtp({ email: clean, options: { shouldCreateUser: true } });
       setEmailLoading(false);
+      if (error) { setEmailError(friendlyError(error.message)); return; }
       navigation.navigate('OTP', { email: clean });
     } catch (e: any) {
       setEmailLoading(false);
-      setEmailError(friendlyError(e.message ?? 'Failed.'));
+      setEmailError(friendlyError(e.message ?? 'Failed to send the code.'));
     }
   };
 
@@ -306,51 +140,30 @@ export default function LoginScreen({ navigation }: Props) {
     );
   }
 
+  const biometricButton = hasBiometrics ? (
+    <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
+      <Ionicons name="finger-print" size={24} color={COLORS.primary} />
+      <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
+    </TouchableOpacity>
+  ) : null;
+
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.primaryDark} />
       <View style={[styles.banner, { paddingTop: insets.top + 20 }]}>
-        <Text style={styles.bannerLogo}>🏠</Text>
+        <Text
+          style={styles.bannerLogo}
+          onLongPress={() => { if (mode === 'phone') setAdminEntry(true); }}
+          suppressHighlighting
+        >🏠</Text>
         <Text style={styles.bannerAppName}>RentEase</Text>
         <Text style={styles.bannerTagline}>Property & Tenant Management</Text>
       </View>
 
       <ScrollView contentContainerStyle={[styles.container, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
 
-        {/* ── BYPASS MODE ── */}
-        {loginMode === 'bypass' && (
-          <View>
-            <Text style={styles.sectionTitle}>Welcome to RentEase</Text>
-            {bypassError ? <View style={styles.errorBox}><Text style={styles.errorText}>⚠️ {bypassError}</Text></View> : null}
-            <View style={styles.phoneRow}>
-              <View style={styles.countryCode}><Text style={styles.countryCodeText}>🇮🇳 +91</Text></View>
-              <TextInput
-                style={styles.phoneInput}
-                placeholder="10-digit mobile number"
-                placeholderTextColor={COLORS.muted}
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={bypassPhone}
-                onChangeText={(t) => { setBypassPhone(t.replace(/\D/g, '')); setBypassError(null); }}
-              />
-            </View>
-            <View style={{ height: 12 }} />
-            <FormField
-              label="Your Name" required placeholder="Enter your full name"
-              value={bypassName} onChangeText={(t) => { setBypassName(t); setBypassError(null); }}
-            />
-            <Button title="Continue →" onPress={handleBypassLogin} loading={bypassLoading} style={{ marginTop: 4 }} />
-            {hasBiometrics && (
-              <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
-                <Ionicons name="finger-print" size={24} color={COLORS.primary} />
-                <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {/* ── EMAIL OTP MODE ── */}
-        {loginMode === 'email' && (
+        {/* ── EMAIL OTP ── */}
+        {method === 'email' && (
           <View>
             <Text style={styles.sectionTitle}>Login with Email OTP</Text>
             <Text style={styles.sectionSub}>Enter your email address to receive an OTP.</Text>
@@ -361,17 +174,17 @@ export default function LoginScreen({ navigation }: Props) {
               value={email} onChangeText={(t) => { setEmail(t); setEmailError(null); }}
             />
             <Button title="Get OTP →" onPress={handleEmailOtp} loading={emailLoading} style={{ marginTop: 4 }} />
-            {hasBiometrics && (
-              <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
-                <Ionicons name="finger-print" size={24} color={COLORS.primary} />
-                <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
+            {biometricButton}
+            {adminEntry && (
+              <TouchableOpacity style={styles.switchBtn} onPress={() => setAdminEntry(false)}>
+                <Text style={styles.switchText}>Back to mobile login</Text>
               </TouchableOpacity>
             )}
           </View>
         )}
 
-        {/* ── PHONE OTP MODE ── */}
-        {loginMode === 'phone' && (
+        {/* ── PHONE OTP ── */}
+        {method === 'phone' && (
           <View>
             <Text style={styles.sectionTitle}>Login with Mobile OTP</Text>
             <Text style={styles.sectionSub}>Enter your mobile number to receive an OTP.</Text>
@@ -389,12 +202,7 @@ export default function LoginScreen({ navigation }: Props) {
               />
             </View>
             <Button title="Send OTP →" onPress={handlePhoneOtp} loading={phoneLoading} style={{ marginTop: 12 }} />
-            {hasBiometrics && (
-              <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
-                <Ionicons name="finger-print" size={24} color={COLORS.primary} />
-                <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
-              </TouchableOpacity>
-            )}
+            {biometricButton}
           </View>
         )}
 
@@ -420,4 +228,6 @@ const styles = StyleSheet.create({
   phoneInput:      { flex: 1, padding: 14, fontSize: 18, fontWeight: '600', color: COLORS.text, letterSpacing: 2 },
   biometricBtn:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16, paddingVertical: 12, borderWidth: 1, borderColor: COLORS.primaryLight, borderRadius: 10, backgroundColor: COLORS.surface },
   biometricText:   { color: COLORS.primary, fontSize: 14, fontWeight: '600' },
+  switchBtn:       { alignItems: 'center', marginTop: 20, paddingVertical: 8 },
+  switchText:      { color: COLORS.primary, fontSize: 14, fontWeight: '600' },
 });

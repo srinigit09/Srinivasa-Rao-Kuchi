@@ -1,148 +1,145 @@
 // supabase/functions/verify-otp/index.ts
-// Verifies the OTP entered by the user against MSG91,
-// then signs in / creates the Supabase user and returns a session.
+// Verifies the SMS OTP with MSG91, then returns a Supabase session for that phone number.
+//
+// The session is issued server-side from a one-time magic-link token. Accounts get a
+// random password nobody knows, so the OTP is the only way in. Phone logins are always
+// ordinary "client" accounts; the admin signs in by email (see admin-session).
+//
+// Secrets (set once, never commit them):
+//   supabase secrets set MSG91_AUTH_KEY=...
+//   (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected by Supabase)
 //
 // Deploy:
 //   supabase functions deploy verify-otp
-//
-// Secrets needed (set once):
-//   supabase secrets set MSG91_AUTH_KEY=your_authkey_here
-//   supabase secrets set MSG91_TEMPLATE_ID=your_template_id_here
-//   (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are auto-injected by Supabase)
 
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  adminClient, CORS, json, normalisePhone, randomPassword, recentAttempts, recordAttempt,
+} from '../_shared/common.ts';
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+const MAX_VERIFY_ATTEMPTS = 5;      // wrong guesses allowed per phone per 10 minutes
+const NEW_USER_VALID_DAYS = 30;
 
-serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS });
-  }
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
 
   try {
-    const { phone, otp } = await req.json();
-
-    if (!phone || !otp) {
-      return new Response(
-        JSON.stringify({ error: 'Phone and OTP are required.' }),
-        { status: 400, headers: { ...CORS, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    const clean = String(phone).replace(/\D/g, '').replace(/^(91|0)/, '');
-    if (clean.length !== 10) {
-      return new Response(
-        JSON.stringify({ error: 'Invalid phone number.' }),
-        { status: 400, headers: { ...CORS, 'Content-Type': 'application/json' } },
-      );
+    const body  = await req.json().catch(() => null);
+    const phone = normalisePhone(body?.phone);
+    const otp   = String(body?.otp ?? '');
+    if (!phone || !/^\d{4,8}$/.test(otp)) {
+      return json({ error: 'Phone number and OTP are required.' }, 400);
     }
 
     const authKey = Deno.env.get('MSG91_AUTH_KEY');
     if (!authKey) {
-      return new Response(
-        JSON.stringify({ error: 'OTP service not configured. Contact admin.' }),
-        { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
-      );
+      console.error('verify-otp: MSG91_AUTH_KEY is not configured');
+      return json({ error: 'OTP service is unavailable. Please contact the administrator.' }, 503);
     }
 
-    // ── Step 1: Verify OTP with MSG91 ────────────────────────────────────────
-    // Docs: https://docs.msg91.com/reference/verify-otp
-    const verifyUrl = `https://control.msg91.com/api/v5/otp/verify?mobile=91${clean}&otp=${otp}&authkey=${authKey}`;
-    const verifyRes  = await fetch(verifyUrl, { method: 'GET' });
-    const verifyData = await verifyRes.json();
+    const admin = adminClient();
 
-    // MSG91 returns { type: "success", message: "OTP verified success" } on match
-    if (verifyData.type !== 'success') {
-      return new Response(
-        JSON.stringify({ error: 'Incorrect OTP. Please try again.' }),
-        { status: 401, headers: { ...CORS, 'Content-Type': 'application/json' } },
-      );
+    // ── 1. Brute-force guard ────────────────────────────────────────────────
+    if (await recentAttempts(admin, 'verify', 10, phone) >= MAX_VERIFY_ATTEMPTS) {
+      return json({ error: 'Too many attempts. Please wait a few minutes and request a new OTP.' }, 429);
     }
+    await recordAttempt(admin, 'verify', phone);
 
-    // ── Step 2: Sign in / create Supabase user via admin client ─────────────
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceKey  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const admin       = createClient(supabaseUrl, serviceKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
+    // ── 2. Check the OTP with MSG91 ─────────────────────────────────────────
+    const verifyUrl = new URL('https://control.msg91.com/api/v5/otp/verify');
+    verifyUrl.searchParams.set('mobile', `91${phone}`);
+    verifyUrl.searchParams.set('otp', otp);
+
+    const verifyRes  = await fetch(verifyUrl, {
+      method: 'GET',
+      headers: { authkey: authKey, accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
     });
+    const verifyData = await verifyRes.json().catch(() => null);
 
-    // Deterministic synthetic email derived from phone (no real email required)
-    const syntheticEmail = `${clean}@rentease.app`;
-    const password       = `Ph#${clean}!RE2026`;
+    if (verifyData?.type !== 'success') {
+      return json({ error: 'Incorrect or expired OTP. Please try again.' }, 401);
+    }
+    await admin.from('otp_attempts').delete().eq('kind', 'verify').eq('phone', phone);
 
-    // Try sign in first; create user if not found
-    let { data: signInData, error: signInErr } = await admin.auth.signInWithPassword({
-      email: syntheticEmail,
-      password,
+    // ── 3. Make sure the account exists (random password, never used) ───────
+    const email = `${phone}@rentease.app`;
+    const { error: createErr } = await admin.auth.admin.createUser({
+      email,
+      password: randomPassword(),
+      email_confirm: true,
+      user_metadata: { phone },
     });
-
-    if (signInErr) {
-      // User doesn't exist yet — create
-      const { data: signUpData, error: signUpErr } = await admin.auth.admin.createUser({
-        email: syntheticEmail,
-        password,
-        email_confirm: true,
-        user_metadata: { phone: clean },
-      });
-
-      if (signUpErr || !signUpData?.user) {
-        return new Response(
-          JSON.stringify({ error: signUpErr?.message ?? 'Could not create account.' }),
-          { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
-        );
-      }
-
-      // Sign in the newly created user
-      const reSignIn = await admin.auth.signInWithPassword({ email: syntheticEmail, password });
-      signInData = reSignIn.data;
-
-      if (reSignIn.error || !reSignIn.data?.session) {
-        return new Response(
-          JSON.stringify({ error: reSignIn.error?.message ?? 'Login failed after account creation.' }),
-          { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
-        );
-      }
+    const alreadyExists = createErr && (createErr.code === 'email_exists' || createErr.status === 422);
+    if (createErr && !alreadyExists) {
+      console.error('verify-otp: createUser failed', createErr.message);
+      return json({ error: 'Login failed. Please try again.' }, 500);
     }
 
-    if (!signInData?.session) {
-      return new Response(
-        JSON.stringify({ error: 'Could not create session.' }),
-        { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
-      );
+    // ── 4. Mint a session from a one-time token ─────────────────────────────
+    const { data: link, error: linkErr } = await admin.auth.admin.generateLink({
+      type: 'magiclink',
+      email,
+    });
+    const tokenHash = link?.properties?.hashed_token;
+    if (linkErr || !tokenHash) {
+      console.error('verify-otp: generateLink failed', linkErr?.message);
+      return json({ error: 'Login failed. Please try again.' }, 500);
     }
 
-    // ── Step 3: Fetch / upsert profile ───────────────────────────────────────
-    const userId = signInData.session.user.id;
+    // Separate client: verifyOtp stores the new session on the client it is called on, and
+    // `admin` must keep using the service key for the profile reads/writes below.
+    const { data: sessionData, error: sessionErr } = await adminClient().auth.verifyOtp({
+      token_hash: tokenHash,
+      type: 'magiclink',
+    });
+    if (sessionErr || !sessionData?.session || !sessionData.user) {
+      console.error('verify-otp: session creation failed', sessionErr?.message);
+      return json({ error: 'Login failed. Please try again.' }, 500);
+    }
+    const userId = sessionData.user.id;
 
+    // Rotate the password on every login. Sign-up is open on the public API, so someone could
+    // have pre-registered "<phone>@rentease.app" with a password of their own; this makes that useless.
+    const { error: rotateErr } = await admin.auth.admin.updateUserById(userId, {
+      password: randomPassword(),
+    });
+    if (rotateErr) console.error('verify-otp: password rotation failed', rotateErr.message);
+
+    // ── 5. Profile: create on first login, enforce deactivation / expiry ────
     const { data: profile } = await admin
       .from('profiles')
-      .select('id, full_name, is_active, valid_until')
+      .select('id, is_active, valid_until, phone_number')
       .eq('id', userId)
-      .single();
+      .maybeSingle();
 
-    // Always keep phone_number in sync
-    await admin.from('profiles').upsert(
-      { id: userId, phone_number: clean },
-      { onConflict: 'id' },
-    );
+    if (profile) {
+      if (profile.is_active === false) {
+        return json({ error: 'Your account has been deactivated. Contact the administrator.' }, 403);
+      }
+      if (profile.valid_until && new Date(profile.valid_until) < new Date()) {
+        return json({ error: 'Your validity period has expired. Contact the administrator.' }, 403);
+      }
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        session: signInData.session,
-        profile:  profile ?? null,
-        isNewUser: !profile?.full_name,
-      }),
-      { status: 200, headers: { ...CORS, 'Content-Type': 'application/json' } },
-    );
-  } catch (err: any) {
-    return new Response(
-      JSON.stringify({ error: err.message ?? 'Unexpected error.' }),
-      { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
-    );
+      if (!profile.phone_number) {
+        const { error } = await admin.from('profiles').update({ phone_number: phone }).eq('id', userId);
+        if (error) console.error('verify-otp: profile update failed', error.message);
+      }
+    } else {
+      const { error } = await admin.from('profiles').insert({
+        id: userId,
+        phone,
+        phone_number: phone,
+        role: 'client',
+        is_active: true,
+        valid_until: new Date(Date.now() + NEW_USER_VALID_DAYS * 24 * 60 * 60_000).toISOString(),
+      });
+      if (error) console.error('verify-otp: profile insert failed', error.message);
+    }
+
+    return json({ success: true, session: sessionData.session });
+  } catch (err) {
+    console.error('verify-otp: unexpected error', err);
+    return json({ error: 'Something went wrong. Please try again.' }, 500);
   }
 });

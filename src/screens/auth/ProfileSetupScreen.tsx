@@ -18,12 +18,14 @@ type Props = {
   route: RouteProp<AuthStackParamList, 'ProfileSetup'>;
 };
 
+// Phone logins use a placeholder auth email ("<phone>@rentease.app") that is not a real address.
+const isPlaceholderEmail = (e?: string | null) => !e || e.toLowerCase().endsWith('@rentease.app');
+
 export default function ProfileSetupScreen({ navigation, route }: Props) {
   const { refreshProfile } = useAuth();
   const [email, setEmail] = useState(route.params?.email ?? '');
-  // Pre-fill phone from route params when coming from WhatsApp OTP flow
   const [phone, setPhone] = useState(route.params?.phone ?? '');
-  const isPhoneVerified = !!route.params?.phone;
+  const [isPhoneVerified, setIsPhoneVerified] = useState(!!route.params?.phone);
   const [name, setName] = useState('');
   const [dob, setDob] = useState('');
   const [upi, setUpi] = useState('');
@@ -31,10 +33,21 @@ export default function ProfileSetupScreen({ navigation, route }: Props) {
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user?.email) setEmail(session.user.email);
-      else if (session?.user?.phone && !phone) setPhone(session.user.phone);
-    });
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user) return;
+      const { data: row } = await supabase
+        .from('profiles').select('email, phone, phone_number').eq('id', session.user.id).maybeSingle();
+
+      const knownEmail = [row?.email, session.user.email].find((e) => !isPlaceholderEmail(e));
+      if (knownEmail) setEmail(knownEmail);
+
+      const verifiedPhone = row?.phone_number ?? row?.phone;
+      if (verifiedPhone) {
+        setPhone(verifiedPhone);
+        if (row?.phone_number) setIsPhoneVerified(true);
+      }
+    })();
   }, []);
 
   const save = async () => {
@@ -72,17 +85,14 @@ export default function ProfileSetupScreen({ navigation, route }: Props) {
       return;
     }
 
-    const { error } = await supabase.from('profiles').upsert({
-      id: userId,
+    // Update only the fields the user fills in. role / validity are managed by the server.
+    const { error } = await supabase.from('profiles').update({
       full_name: name.trim(),
-      email: email.trim() || session?.user?.email || null,
-      phone: phone.trim() || session?.user?.phone || null,
+      email: email.trim() || null,
+      phone: phone.trim() || null,
       dob: dob.trim() || null,
       upi_id: upi.trim() || null,
-      role: 'client',
-      is_active: true,
-      valid_until: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    });
+    }).eq('id', userId);
 
     setLoading(false);
     if (error) {

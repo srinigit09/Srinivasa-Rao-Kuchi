@@ -6,29 +6,30 @@ import {
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Session } from '@supabase/supabase-js';
 import { AuthStackParamList } from '../../navigation/RootNavigator';
 import { supabase } from '../../lib/supabase';
+import { callAuthFunction } from '../../lib/authFunctions';
+import { checkAdminSession } from '../../lib/adminSession';
+import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import { COLORS } from '../../constants';
 import { showAlert } from '../../utils';
 import { Ionicons } from '@expo/vector-icons';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// OTP SCREEN — handles both phone OTP and email OTP flows
+// OTP SCREEN — both codes are checked on the server, never in the app.
 //
-// Phone OTP  (route.params.phone set):
-//   • Verify default OTP from app_settings
-//   • Sign in / create account using {phone}@rentease.app + Ph#{phone}!RE2026
-//   • This is the same account used by Bypass mode → switching modes never breaks login
+// Phone (route.params.phone):
+//   verify-otp edge function checks the SMS code with MSG91, creates/finds the
+//   account and the profile, and returns a session that we install here.
 //
-// Email OTP  (route.params.email set):
-//   • Verify default OTP (or real Supabase OTP if use_supabase_otp=true)
-//   • Sign in / create account using the real email + Pass#{sanitisedEmail}!2026
-//   • Email address IS the Supabase Auth email
+// Email (route.params.email):
+//   supabase.auth.verifyOtp checks the code Supabase emailed. The profile row
+//   is created here on first login (database triggers force role = 'client').
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ADMIN_PHONE = '8247873377';
-const SUPA_URL    = 'https://kauraxhcafonogggjhca.supabase.co';
+const NEW_USER_VALID_DAYS = 30;
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'OTP'>;
@@ -39,6 +40,7 @@ export default function OTPScreen({ navigation, route }: Props) {
   const { phone, email } = route.params;
   const isPhoneFlow = !!phone;
   const insets = useSafeAreaInsets();
+  const { refreshProfile } = useAuth();
 
   const target = isPhoneFlow
     ? `+91 ${phone!.slice(0, 5)} ${phone!.slice(5)}`
@@ -48,13 +50,7 @@ export default function OTPScreen({ navigation, route }: Props) {
   const [loading,       setLoading]       = useState(false);
   const [error,         setError]         = useState<string | null>(null);
   const [resendLoading, setResendLoading] = useState(false);
-  const [useSmsGateway, setUseSmsGateway] = useState(false);
   const inputs = useRef<(TextInput | null)[]>([]);
-
-  React.useEffect(() => {
-    supabase.from('app_settings').select('value').eq('key', 'use_sms_gateway').single()
-      .then(({ data }) => { if ((data as any)?.value === 'true') setUseSmsGateway(true); });
-  }, []);
 
   const handleChange = (text: string, index: number) => {
     setError(null);
@@ -64,46 +60,10 @@ export default function OTPScreen({ navigation, route }: Props) {
     if (text && index < 5) inputs.current[index + 1]?.focus();
   };
 
-  // ── Delete stale auth user via Admin REST API ─────────────────────────────
-  const deleteAuthUser = async (userId: string, serviceKey: string) => {
-    await fetch(`${SUPA_URL}/auth/v1/admin/users/${userId}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
-    });
-  };
-
-  // ── Ensure/reset account when password doesn't match ─────────────────────
-  const resetAndSignIn = async (authEmail: string, authPwd: string): Promise<string | null> => {
-    const { data: keyRow } = await supabase
-      .from('app_settings').select('value').eq('key', 'service_role_key').single();
-    const serviceKey = (keyRow as any)?.value ?? '';
-
-    if (serviceKey) {
-      const listRes = await fetch(`${SUPA_URL}/auth/v1/admin/users?page=1&per_page=1000`, {
-        headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
-      });
-      if (listRes.ok) {
-        const { users } = await listRes.json();
-        const stale = (users ?? []).find((u: any) => u.email === authEmail);
-        if (stale) await deleteAuthUser(stale.id, serviceKey);
-      }
-    }
-
-    // Recreate fresh
-    await supabase.auth.signUp({ email: authEmail, password: authPwd, options: { emailRedirectTo: undefined } });
-    const { data, error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-    if (error || !data?.user) return null;
-    return data.user.id;
-  };
-
-  // ── Finalise profile after successful auth ────────────────────────────────
-  const finaliseProfile = async (
-    userId: string,
-    opts: { phone?: string; email?: string }
-  ) => {
-    const isAdminPhone = opts.phone === ADMIN_PHONE;
+  // Email flow: block deactivated / expired accounts, create the profile on first login.
+  const finaliseEmailLogin = async (userId: string, userEmail: string): Promise<boolean> => {
     const { data: existing } = await supabase
-      .from('profiles').select('id, full_name, is_active, valid_until, role').eq('id', userId).single();
+      .from('profiles').select('id, is_active, valid_until').eq('id', userId).maybeSingle();
 
     if (existing?.is_active === false) {
       await supabase.auth.signOut();
@@ -112,30 +72,25 @@ export default function OTPScreen({ navigation, route }: Props) {
     }
     if (existing?.valid_until && new Date(existing.valid_until) < new Date()) {
       await supabase.auth.signOut();
-      showAlert('Subscription Expired', 'Your validity period has expired. Contact admin.');
+      showAlert('Subscription Expired', 'Your validity period has expired. Contact the administrator.');
       return false;
     }
 
-    const isNew = !existing?.full_name;
-    if (isNew) {
-      // New user — create profile and send to setup
-      await supabase.from('profiles').upsert({
-        id:           userId,
-        phone:        opts.phone ?? null,
-        phone_number: opts.phone ?? null,
-        email:        opts.email ?? null,
-        role:         isAdminPhone ? 'admin' : 'client',
-        is_active:    true,
-        valid_until:  isAdminPhone ? null : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-      }, { onConflict: 'id' });
-      navigation.navigate('ProfileSetup', { phone: opts.phone, email: opts.email });
-    } else {
-      // Existing user — keep profile, ensure admin role
-      if (isAdminPhone) {
-        await supabase.from('profiles').update({ role: 'admin' }).eq('id', userId);
+    if (!existing) {
+      const { error: insertErr } = await supabase.from('profiles').insert({
+        id:          userId,
+        email:       userEmail,
+        role:        'client',
+        is_active:   true,
+        valid_until: new Date(Date.now() + NEW_USER_VALID_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      if (insertErr) {
+        await supabase.auth.signOut();
+        setError('Could not set up your account. Please try again.');
+        return false;
       }
-      // RootNavigator detects session and navigates automatically
     }
+    await refreshProfile();
     return true;
   };
 
@@ -147,110 +102,38 @@ export default function OTPScreen({ navigation, route }: Props) {
     setError(null);
 
     try {
-      // Load settings
-      const { data: settingsRows } = await supabase
-        .from('app_settings').select('key, value')
-        .in('key', ['default_otp', 'use_supabase_otp', 'use_sms_gateway']);
-      const s: Record<string, string> = {};
-      (settingsRows ?? []).forEach((r: any) => { s[r.key] = r.value; });
-      const defaultOtp     = s['default_otp']     ?? '123456';
-      const useSupabaseOtp = s['use_supabase_otp'] === 'true';
-      const useGateway     = s['use_sms_gateway']  === 'true';
-
-      // ── PHONE OTP FLOW ──────────────────────────────────────────────────────
       if (isPhoneFlow) {
-        if (useGateway) {
-          // Real SMS via MSG91 Edge Function
-          const { data, error: fnErr } = await supabase.functions.invoke('verify-otp', { body: { phone, otp: token } });
-          setLoading(false);
-          if (fnErr || data?.error) { setError(data?.error ?? fnErr?.message ?? 'Invalid OTP.'); return; }
-          await supabase.auth.setSession({ access_token: data.session.access_token, refresh_token: data.session.refresh_token });
-          if (data.isNewUser || !data.profile?.full_name) navigation.navigate('ProfileSetup', { phone: phone! });
-          return;
-        }
+        const { data, error: fnErr } = await callAuthFunction<{ session: Session }>(
+          'verify-otp', { phone, otp: token },
+        );
+        if (fnErr || !data?.session) { setError(fnErr ?? 'Invalid OTP.'); return; }
 
-        // Default OTP — verify against app_settings value
-        if (token !== defaultOtp) { setLoading(false); setError('Invalid OTP. Please try again.'); return; }
-
-        // Canonical account: {phone}@rentease.app / Ph#{phone}!RE2026
-        // This is the SAME account used by Bypass mode — no conflict when switching
-        const authEmail = `${phone}@rentease.app`;
-        const authPwd   = `Ph#${phone}!RE2026`;
-
-        let userId: string | null = null;
-
-        // Try sign-in
-        const si = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-        if (!si.error && si.data?.user) {
-          userId = si.data.user.id;
-        } else {
-          // Account doesn't exist yet — create it
-          const { data: suData, error: suErr } = await supabase.auth.signUp({
-            email: authEmail, password: authPwd, options: { emailRedirectTo: undefined },
-          });
-          const alreadyExists = suErr?.message?.toLowerCase().includes('already registered')
-            || suErr?.message?.toLowerCase().includes('already been registered');
-
-          if (!suErr && suData?.user) {
-            const si2 = await supabase.auth.signInWithPassword({ email: authEmail, password: authPwd });
-            if (!si2.error && si2.data?.user) userId = si2.data.user.id;
-          } else if (alreadyExists) {
-            // Stale account — reset it
-            userId = await resetAndSignIn(authEmail, authPwd);
-          }
-        }
-
-        if (!userId) { setLoading(false); setError('Login failed. Please try again.'); return; }
-
-        const ok = await finaliseProfile(userId, { phone: phone! });
-        if (!ok) setLoading(false);
-        else setLoading(false);
+        const { error: sessionErr } = await supabase.auth.setSession({
+          access_token:  data.session.access_token,
+          refresh_token: data.session.refresh_token,
+        });
+        if (sessionErr) { setError('Login failed. Please try again.'); return; }
+        await refreshProfile();
+        // RootNavigator detects the session and opens the app.
         return;
       }
 
-      // ── EMAIL OTP FLOW ──────────────────────────────────────────────────────
-      // The user's real email IS the Supabase Auth email.
-      let userId: string | null = null;
-
-      if (useSupabaseOtp) {
-        // Real Supabase email OTP
-        const { data, error: verifyErr } = await supabase.auth.verifyOtp({ email: email!, token, type: 'email' });
-        if (verifyErr || !data?.user) { setLoading(false); setError(verifyErr?.message ?? 'Invalid OTP.'); return; }
-        userId = data.user.id;
-      } else {
-        // Default OTP — verify then sign in / create account
-        if (token !== defaultOtp) { setLoading(false); setError('Invalid OTP. Please try again.'); return; }
-
-        const authPwd = `Pass#${email!.replace(/[^a-zA-Z0-9]/g, '')}!2026`;
-
-        const si = await supabase.auth.signInWithPassword({ email: email!, password: authPwd });
-        if (!si.error && si.data?.user) {
-          userId = si.data.user.id;
-        } else {
-          const { data: suData, error: suErr } = await supabase.auth.signUp({
-            email: email!, password: authPwd, options: { emailRedirectTo: undefined },
-          });
-          const alreadyExists = suErr?.message?.toLowerCase().includes('already registered')
-            || suErr?.message?.toLowerCase().includes('already been registered');
-
-          if (!suErr && suData?.user) {
-            const si2 = await supabase.auth.signInWithPassword({ email: email!, password: authPwd });
-            if (!si2.error && si2.data?.user) userId = si2.data.user.id;
-          } else if (alreadyExists) {
-            userId = await resetAndSignIn(email!, authPwd);
-          }
-        }
+      const { data, error: verifyErr } = await supabase.auth.verifyOtp({ email: email!, token, type: 'email' });
+      if (verifyErr || !data?.user) { setError('Incorrect or expired code. Please try again.'); return; }
+      // The admin email is recognised on the server: this session becomes the one admin session
+      // and older ones are signed out. Everyone else passes through unchanged. Runs first so the
+      // admin profile exists before finaliseEmailLogin would create an ordinary client one.
+      const check = await checkAdminSession();
+      if (!check.ok) {
+        await supabase.auth.signOut();
+        setError(check.error);
+        return;
       }
-
-      if (!userId) { setLoading(false); setError('Login failed. Please try again.'); return; }
-
-      const ok = await finaliseProfile(userId, { email: email! });
-      if (!ok) setLoading(false);
-      else setLoading(false);
-
+      await finaliseEmailLogin(data.user.id, email!);
     } catch (e: any) {
+      setError('Verification failed. Please try again.');
+    } finally {
       setLoading(false);
-      setError(e.message ?? 'Verification failed. Please try again.');
     }
   };
 
@@ -259,15 +142,17 @@ export default function OTPScreen({ navigation, route }: Props) {
     setError(null);
     setOtp(['', '', '', '', '', '']);
     try {
-      if (isPhoneFlow && useSmsGateway) {
-        const { data, error: fnErr } = await supabase.functions.invoke('send-otp', { body: { phone } });
-        if (fnErr || data?.error) setError(data?.error ?? fnErr?.message ?? 'Failed to resend OTP.');
+      if (isPhoneFlow) {
+        const { error: fnErr } = await callAuthFunction('send-otp', { phone });
+        if (fnErr) setError(fnErr);
         else inputs.current[0]?.focus();
       } else {
-        navigation.goBack();
+        const { error: otpErr } = await supabase.auth.signInWithOtp({ email: email!, options: { shouldCreateUser: true } });
+        if (otpErr) setError(otpErr.message);
+        else inputs.current[0]?.focus();
       }
-    } catch (e: any) {
-      setError(e.message ?? 'Failed to resend.');
+    } catch {
+      setError('Failed to resend. Please try again.');
     }
     setResendLoading(false);
   };
@@ -292,13 +177,13 @@ export default function OTPScreen({ navigation, route }: Props) {
       >
         <View style={styles.hintBox}>
           <Ionicons
-            name={isPhoneFlow && useSmsGateway ? 'chatbubble-outline' : 'lock-closed-outline'}
+            name={isPhoneFlow ? 'chatbubble-outline' : 'mail-outline'}
             size={18} color={COLORS.primary}
           />
           <Text style={styles.hintText}>
-            {isPhoneFlow && useSmsGateway
+            {isPhoneFlow
               ? <>Check your <Text style={styles.hintBold}>SMS messages</Text> for the 6-digit OTP.</>
-              : <>Enter the <Text style={styles.hintBold}>default OTP</Text> set by your administrator.</>
+              : <>Check your <Text style={styles.hintBold}>email</Text> for the 6-digit code.</>
             }
           </Text>
         </View>
@@ -334,9 +219,7 @@ export default function OTPScreen({ navigation, route }: Props) {
         <TouchableOpacity style={styles.resendBtn} onPress={handleResend} disabled={resendLoading}>
           {resendLoading
             ? <ActivityIndicator size="small" color={COLORS.primary} />
-            : <Text style={styles.resendText}>
-                {isPhoneFlow ? '🔄 Resend OTP' : '← Change email / Resend'}
-              </Text>
+            : <Text style={styles.resendText}>🔄 Resend OTP</Text>
           }
         </TouchableOpacity>
       </ScrollView>

@@ -66,14 +66,38 @@ create unique index if not exists profiles_phone_number_key
 -- ── Row Level Security ────────────────────────────────────
 alter table public.profiles enable row level security;
 
--- Helper: returns caller's role without triggering RLS recursion
+-- Admin lock: one admin email, one active session. admin_session holds the id of the admin's current
+-- session; only the admin-session edge function (service role) writes it, after a fresh email OTP login.
+create table if not exists public.admin_session (
+  id         int         primary key check (id = 1),
+  user_id    uuid        not null,
+  session_id text        not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.admin_session enable row level security;
+revoke all on public.admin_session from anon, authenticated;
+
+-- Helper: returns caller's role without triggering RLS recursion.
+-- 'admin' is only returned for the session that passed the admin-session check; any other session
+-- on an admin profile is treated as an ordinary client.
 create or replace function public.get_my_role()
 returns text
 language sql
 security definer
 stable
+set search_path = public
 as $$
-  select role from public.profiles where id = auth.uid();
+  select case
+           when p.role = 'admin' then
+             case when exists (
+               select 1 from public.admin_session s
+                where s.user_id = p.id
+                  and s.session_id = (auth.jwt() ->> 'session_id')
+             ) then 'admin' else 'client' end
+           else p.role
+         end
+    from public.profiles p
+   where p.id = auth.uid();
 $$;
 
 drop policy if exists "Owner only"               on public.profiles;
@@ -93,6 +117,58 @@ create policy "Allow update own or admin" on public.profiles
 
 create policy "Allow delete admin" on public.profiles
   for delete using (public.get_my_role() = 'admin');
+
+-- Block self-promotion: a non-admin user can't change role, active flag, validity or
+-- subscription fields (on insert they get safe defaults). Service role / SQL editor are unaffected.
+create or replace function public.protect_profile_privileged_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null or coalesce(public.get_my_role(), '') = 'admin' then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.role                        := 'client';
+    new.is_active                   := true;
+    new.valid_until                 := now() + interval '30 days';
+    new.subscription_plan           := 'unlimited';
+    new.subscription_starts_at      := null;
+    new.subscription_expires_at     := null;
+    new.subscription_tenant_count   := 0;
+    new.subscription_property_count := 0;
+  else
+    new.role                        := old.role;
+    new.is_active                   := old.is_active;
+    new.valid_until                 := old.valid_until;
+    new.subscription_plan           := old.subscription_plan;
+    new.subscription_starts_at      := old.subscription_starts_at;
+    new.subscription_expires_at     := old.subscription_expires_at;
+    new.subscription_tenant_count   := old.subscription_tenant_count;
+    new.subscription_property_count := old.subscription_property_count;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_profile_privileged_columns on public.profiles;
+create trigger protect_profile_privileged_columns
+  before insert or update on public.profiles
+  for each row execute function public.protect_profile_privileged_columns();
+
+-- OTP rate-limit table. Only the edge functions (service role) can read or write it.
+create table if not exists public.otp_attempts (
+  id         bigint generated always as identity primary key,
+  kind       text        not null check (kind in ('send', 'verify')),
+  phone      text        not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_otp_attempts_lookup on public.otp_attempts (kind, phone, created_at);
+alter table public.otp_attempts enable row level security;
+revoke all on public.otp_attempts from anon, authenticated;
 
 notify pgrst, 'reload schema';
 
@@ -491,7 +567,7 @@ create policy "Admin write" on public.subscription_plans for all    using (publi
 -- ============================================================
 -- 11. APP SETTINGS
 --     Global key-value settings managed by the admin.
---     login_mode: 'bypass' | 'phone' | 'email'
+--     login_mode: 'phone' | 'email'
 --     subscription_model: 'free' | 'paid'
 -- ============================================================
 create table if not exists public.app_settings (
@@ -506,17 +582,19 @@ alter table public.app_settings add column if not exists updated_at timestamptz 
 -- ── Row Level Security ────────────────────────────────────
 alter table public.app_settings enable row level security;
 drop policy if exists "Public read" on public.app_settings;
+drop policy if exists "Read public settings" on public.app_settings;
+drop policy if exists "Admin read all" on public.app_settings;
 drop policy if exists "Admin write" on public.app_settings;
-create policy "Public read" on public.app_settings for select using (true);
-create policy "Admin write" on public.app_settings for all    using (public.get_my_role() = 'admin');
+-- Logged-out users need login_mode to draw the login screen. Nothing else is public.
+create policy "Read public settings" on public.app_settings
+  for select using (key in ('login_mode', 'subscription_model'));
+create policy "Admin read all" on public.app_settings for select using (public.get_my_role() = 'admin');
+create policy "Admin write"    on public.app_settings for all    using (public.get_my_role() = 'admin');
 
 -- Default settings (skips if key already exists)
 insert into public.app_settings (key, value) values
-  ('default_otp',        '123456'),
-  ('use_supabase_otp',   'false' ),
-  ('use_sms_gateway',    'false' ),   -- set 'true' only after MSG91 is fully configured
-  ('login_mode',         'bypass'),   -- options: bypass | phone | email
-  ('subscription_model', 'free'  )    -- options: free | paid
+  ('login_mode',         'email'),   -- options: phone | email
+  ('subscription_model', 'free' )    -- options: free | paid
 on conflict (key) do nothing;
 
 -- ============================================================

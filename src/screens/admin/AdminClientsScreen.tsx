@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, RefreshControl, Switch, TextInput,
+  View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, RefreshControl, TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -32,7 +32,7 @@ type ClientWithSub = Profile & {
 
 const PLAN_OPTIONS = ['unlimited', '30days', '1year', 'custom'] as const;
 type PlanName = typeof PLAN_OPTIONS[number];
-type LoginMode = 'bypass' | 'phone' | 'email';
+type LoginMode = 'phone' | 'email';
 
 export default function AdminClientsScreen() {
   const navigation = useNavigation();
@@ -56,12 +56,8 @@ export default function AdminClientsScreen() {
   const [editSubFrom, setEditSubFrom] = useState('');
   const [editSubTo, setEditSubTo] = useState('');
 
-  // OTP Settings
-  const [defaultOtp, setDefaultOtp] = useState('123456');
-  const [useSupabaseOtp, setUseSupabaseOtp] = useState(false);
-  const [useSmsGateway, setUseSmsGateway] = useState(false);
-  const [otpSaving, setOtpSaving] = useState(false);
-  const [loginMode, setLoginMode] = useState<LoginMode>('bypass');
+  // Login method shown first on the login screen
+  const [loginMode, setLoginMode] = useState<LoginMode>('email');
 
   // Apply-to-all
   const [applyAllPlan, setApplyAllPlan] = useState<PlanName>('unlimited');
@@ -94,14 +90,11 @@ export default function AdminClientsScreen() {
     const { data } = await supabase
       .from('app_settings')
       .select('key, value')
-      .in('key', ['default_otp', 'use_supabase_otp', 'use_sms_gateway', 'login_mode', 'subscription_model']);
+      .in('key', ['login_mode', 'subscription_model']);
     if (data) {
       const map: Record<string, string> = {};
       data.forEach((r: { key: string; value: string }) => { map[r.key] = r.value; });
-      setDefaultOtp(map['default_otp'] ?? '123456');
-      setUseSupabaseOtp(map['use_supabase_otp'] === 'true');
-      setUseSmsGateway(map['use_sms_gateway'] === 'true');
-      setLoginMode((map['login_mode'] as LoginMode) || 'bypass');
+      setLoginMode(map['login_mode'] === 'phone' ? 'phone' : 'email');
       setSubscriptionModel((map['subscription_model'] as 'free' | 'paid') || 'free');
     }
   }, []);
@@ -139,25 +132,6 @@ export default function AdminClientsScreen() {
     setRefreshing(true);
     await Promise.all([fetchClients(), fetchOtpSettings(), fetchPlans()]);
     setRefreshing(false);
-  };
-
-  const saveOtpSettings = async () => {
-    if (!defaultOtp.trim() || defaultOtp.trim().length !== 6 || !/^\d{6}$/.test(defaultOtp.trim())) {
-      showAlert('Invalid OTP', 'Default OTP must be exactly 6 digits.');
-      return;
-    }
-    setOtpSaving(true);
-    const updates = [
-      supabase.from('app_settings').upsert({ key: 'default_otp', value: defaultOtp.trim(), updated_at: new Date().toISOString() }, { onConflict: 'key' }),
-      supabase.from('app_settings').upsert({ key: 'use_supabase_otp', value: String(useSupabaseOtp), updated_at: new Date().toISOString() }, { onConflict: 'key' }),
-      supabase.from('app_settings').upsert({ key: 'use_sms_gateway', value: String(useSmsGateway), updated_at: new Date().toISOString() }, { onConflict: 'key' }),
-      supabase.from('app_settings').upsert({ key: 'login_mode', value: loginMode, updated_at: new Date().toISOString() }, { onConflict: 'key' }),
-    ];
-    const results = await Promise.all(updates);
-    setOtpSaving(false);
-    const err = results.find(r => r.error)?.error;
-    if (err) showAlert('Save Error', err.message);
-    else showAlert('Saved', 'OTP settings updated successfully.');
   };
 
   const saveSubscriptionModel = async (model: 'free' | 'paid') => {
@@ -419,14 +393,15 @@ export default function AdminClientsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
 
-      {/* OTP Settings Card */}
-      <Card title="🔐 OTP & Login Settings">
-        {/* Login Mode — order: Bypass → SMS OTP → Email OTP */}
-        <Text style={styles.otpSettingLabel}>Login Mode</Text>
+      {/* Login Settings Card */}
+      <Card title="🔐 Login Settings">
+        <Text style={styles.cardHint}>
+          Choose which login screen users see first. Codes are always sent and checked on the server; SMS needs the MSG91 edge functions deployed.
+        </Text>
+        <Text style={styles.otpSettingLabel}>Login Method</Text>
         <View style={styles.planRow}>
-          {(['bypass', 'phone', 'email'] as LoginMode[]).map((mode) => {
+          {(['email', 'phone'] as LoginMode[]).map((mode) => {
             const labels: Record<LoginMode, string> = {
-              bypass: 'Bypass (No OTP)',
               phone: 'SMS OTP',
               email: 'Email OTP',
             };
@@ -435,11 +410,16 @@ export default function AdminClientsScreen() {
                 key={mode}
                 style={[styles.planChip, loginMode === mode && styles.planChipActive]}
                 onPress={async () => {
+                  const previous = loginMode;
                   setLoginMode(mode);
-                  await supabase.from('app_settings').upsert(
+                  const { error } = await supabase.from('app_settings').upsert(
                     { key: 'login_mode', value: mode },
                     { onConflict: 'key' }
                   );
+                  if (error) {
+                    setLoginMode(previous);
+                    showAlert('Save Error', error.message);
+                  }
                 }}
               >
                 <Text style={[styles.planChipText, loginMode === mode && styles.planChipTextActive]}>
@@ -449,64 +429,6 @@ export default function AdminClientsScreen() {
             );
           })}
         </View>
-
-        {/* SMS Gateway toggle — only when phone OTP mode */}
-        {loginMode === 'phone' && (
-          <View style={styles.otpSettingRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.otpSettingLabel}>Enable SMS Gateway (MSG91)</Text>
-              <Text style={styles.otpSettingHint}>
-                {useSmsGateway
-                  ? 'Real SMS OTP via MSG91 — configure edge functions first.'
-                  : 'Default OTP mode — no SMS sent. Users enter the code below.'}
-              </Text>
-            </View>
-            <Switch
-              value={useSmsGateway}
-              onValueChange={setUseSmsGateway}
-              trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-              thumbColor={useSmsGateway ? COLORS.primary : '#f4f3f4'}
-            />
-          </View>
-        )}
-
-        {loginMode === 'email' && (
-          <View style={styles.otpSettingRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.otpSettingLabel}>Use Supabase Email OTP</Text>
-              <Text style={styles.otpSettingHint}>
-                {useSupabaseOtp
-                  ? 'Real OTP sent via Supabase email — users must enter code from email.'
-                  : 'Default OTP active — users log in with the code below.'}
-              </Text>
-            </View>
-            <Switch
-              value={useSupabaseOtp}
-              onValueChange={setUseSupabaseOtp}
-              trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-              thumbColor={useSupabaseOtp ? COLORS.primary : '#f4f3f4'}
-            />
-          </View>
-        )}
-
-        {/* Default OTP — shown for all non-bypass modes when real gateway is off */}
-        {loginMode !== 'bypass' && !(loginMode === 'phone' && useSmsGateway) && !useSupabaseOtp && (
-          <FormField
-            label="Default OTP (6 digits)"
-            value={defaultOtp}
-            onChangeText={setDefaultOtp}
-            placeholder="123456"
-            keyboardType="number-pad"
-            maxLength={6}
-          />
-        )}
-
-        <Button
-          title="Save OTP Settings"
-          onPress={saveOtpSettings}
-          loading={otpSaving}
-          style={{ marginTop: 4 }}
-        />
       </Card>
 
       {/* Subscription Model & Apply-to-all card */}
