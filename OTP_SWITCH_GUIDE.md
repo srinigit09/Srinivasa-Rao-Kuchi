@@ -179,8 +179,13 @@ the app while signed in**; the number is saved on their own profile, and SMS log
 1. Set up MSG91 and deploy `send-otp`, `verify-otp` and `verify-phone` (sections 1 and 3). Keep
    `login_mode = email`; nothing changes for users yet.
 2. Admin tab → Login Settings → **Mobile number verification → Required**.
-3. From their next app open, every non-admin user without a verified number sees "Verify your mobile number"
-   after logging in. They enter a number, get an SMS and confirm. The app opens once it is saved.
+3. Every non-admin user without a verified number is then asked to verify one. It is a nudge, not a wall:
+   - a full-screen "Verify your mobile number" popup appears **once a day**, and it can be skipped **8 times**
+     (the count is kept on the user's phone);
+   - after the 8th skip it can no longer be skipped (the only other choice is to sign out);
+   - until they verify, a **"Verify your mobile number"** link stays at the bottom of their dashboard; it
+     disappears once the number is verified;
+   - the admin is never asked.
 4. Watch the count in the same card ("32 of 40 users have a verified mobile number") and the list of who is left.
    Each client card shows the number as verified or not verified.
 5. When everyone is verified, switch **Login Method → SMS OTP**. Existing users sign in by SMS and land in their
@@ -195,3 +200,30 @@ Notes:
 - Changing a verified number is done by you (same SQL, or set it to null so they verify a new one).
 - Rollback is simply `login_mode = email` and **Not required**. Nothing is deleted at any step.
 - New users who sign up by phone after the switch get a new account, as before.
+
+---
+
+## 8. Subscriptions: Free / Paid, expiry and read-only mode
+
+Admin tab → **Subscription Model** (radio buttons).
+
+| Setting | What happens |
+|---|---|
+| **Billing Model: Free** | Nothing is ever restricted. No reminders, no payment links. Plans: Unlimited, 30 Days Trial, 1 Year, Custom. |
+| **Billing Model: Paid** | Plans: 30 Days, 1 Year, Custom. The price boxes for the selected plan appear under it (per tenant / per property). |
+
+- **Apply this plan to** → *All clients*, or *One client (search)*: type a name, email or phone, tap the client,
+  then **Apply**. A plan restarts the client's validity from today (Unlimited = never expires). The same plan
+  choice is in each client's **Edit Details**.
+- The admin never expires (the schema file clears the old 30-day date on the admin profile).
+
+Paid model, for each client (`profiles.valid_until` is the date):
+- **7 days before it ends**: an alert "Your validity is ending soon… Please subscribe" (at most twice a day,
+  at least 4 hours apart), a strip under the dashboard header, and a **"Please Subscribe to Continue the
+  Services"** link at the bottom of the dashboard.
+- **After it ends**: the client can still log in and view everything. Adding, editing and deleting are switched
+  off: the *Add Resident*, *Record Payment* and *Vacant* buttons are greyed out with "Please Subscribe to Continue
+  the Services" right under them, every add/edit screen shows a notice instead, and the database refuses the
+  writes too (section 15 of `supabase_schema.sql`, so it can't be bypassed). The link opens the payment options.
+- **Switching back to Free** re-enables everything at once and hides every payment link and reminder. Nothing
+  needs to be reset per client.

@@ -71,7 +71,10 @@ export interface Profile {
   dob?: string | null;
   role?: 'admin' | 'client';
   is_active?: boolean;
-  valid_until?: string | null;
+  valid_until?: string | null;      // account validity; null = never expires
+  subscription_plan?: string | null;
+  subscription_starts_at?: string | null;
+  subscription_expires_at?: string | null;
   upi_id: string | null;
   bank_name: string | null;
   bank_account: string | null;

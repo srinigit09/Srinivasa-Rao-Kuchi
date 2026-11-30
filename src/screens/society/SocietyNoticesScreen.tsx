@@ -12,6 +12,7 @@ import { COLORS } from '../../constants';
 import { SocietyNotice } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -20,6 +21,8 @@ type Props = {
 
 export default function SocietyNoticesScreen({ navigation, route }: Props) {
   const { user } = useAuth();
+  const guard = useWriteGuard();
+
   const filterBuildingId = (route.params as any)?.buildingId;
   const buildingName = (route.params as any)?.buildingName;
 
@@ -49,7 +52,8 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const deleteNotice = async (id: string) => {
+  const deleteNotice = (id: string) => guard(() => confirmDeleteNotice(id));
+  const confirmDeleteNotice = async (id: string) => {
     Alert.alert('Delete Notice', 'Are you sure you want to remove this announcement?', [
       { text: 'Cancel', style: 'cancel' },
       {

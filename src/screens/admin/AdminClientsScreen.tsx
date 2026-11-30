@@ -12,8 +12,8 @@ import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import Card from '../../components/common/Card';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
-import DatePickerField from '../../components/common/DatePickerField';
 import { formatDate, showAlert } from '../../utils';
+import { PlanName, planProfileFields } from '../../lib/plans';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type SubscriptionPlan = {
@@ -25,14 +25,34 @@ type SubscriptionPlan = {
   price_per_property: number;
 };
 
-type ClientWithSub = Profile & {
-  subscription_plan?: string | null;
-  subscription_expires_at?: string | null;
-};
+type ClientWithSub = Profile;
 
-const PLAN_OPTIONS = ['unlimited', '30days', '1year', 'custom'] as const;
-type PlanName = typeof PLAN_OPTIONS[number];
+type BillingModel = 'free' | 'paid';
+
+const PLAN_OPTIONS: PlanName[] = ['unlimited', '30days', '1year', 'custom'];
+
+// Plans offered under each billing model, and how they are labelled.
+const MODEL_PLANS: Record<BillingModel, PlanName[]> = {
+  free: ['unlimited', '30days', '1year', 'custom'],
+  paid: ['30days', '1year', 'custom'],
+};
+const PLAN_CHOICE_LABEL: Record<BillingModel, Record<PlanName, string>> = {
+  free: { unlimited: 'Unlimited', '30days': '30 Days Trial', '1year': '1 Year', custom: 'Custom' },
+  paid: { unlimited: 'Unlimited', '30days': '30 Days', '1year': '1 Year', custom: 'Custom' },
+};
 type LoginMode = 'phone' | 'email';
+
+// A round radio button with a label.
+function Radio({ label, selected, onPress, disabled }: { label: string; selected: boolean; onPress: () => void; disabled?: boolean }) {
+  return (
+    <TouchableOpacity style={styles.radioRow} onPress={onPress} disabled={disabled} activeOpacity={0.7}>
+      <View style={[styles.radioOuter, selected && styles.radioOuterOn]}>
+        {selected && <View style={styles.radioInner} />}
+      </View>
+      <Text style={[styles.radioLabel, selected && styles.radioLabelOn]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
 
 export default function AdminClientsScreen() {
   const navigation = useNavigation();
@@ -53,8 +73,8 @@ export default function AdminClientsScreen() {
   // Subscription fields in modal
   const [editSubPlan, setEditSubPlan] = useState<PlanName>('unlimited');
   const [editSubCustomDays, setEditSubCustomDays] = useState('');
-  const [editSubFrom, setEditSubFrom] = useState('');
-  const [editSubTo, setEditSubTo] = useState('');
+  const [initialPlan, setInitialPlan] = useState<PlanName>('unlimited');
+  const [initialDays, setInitialDays] = useState('');
 
   // Login method shown on the login screen, and the phone-verification requirement
   const [loginMode, setLoginMode] = useState<LoginMode>('email');
@@ -73,16 +93,19 @@ export default function AdminClientsScreen() {
     }
   };
 
-  // Apply-to-all
-  const [applyAllPlan, setApplyAllPlan] = useState<PlanName>('unlimited');
-  const [applyAllCustomDays, setApplyAllCustomDays] = useState('');
-  const [applyAllLoading, setApplyAllLoading] = useState(false);
+  // Subscription card: who the chosen plan is applied to
+  const [applyPlan, setApplyPlan] = useState<PlanName>('unlimited');
+  const [applyCustomDays, setApplyCustomDays] = useState('');
+  const [applyScope, setApplyScope] = useState<'all' | 'one'>('all');
+  const [clientQuery, setClientQuery] = useState('');
+  const [pickedClient, setPickedClient] = useState<ClientWithSub | null>(null);
+  const [applyLoading, setApplyLoading] = useState(false);
 
   // Pricing card
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [pricingEdits, setPricingEdits] = useState<Record<string, { price_per_tenant: string; price_per_property: string }>>({});
   const [pricingSaving, setPricingSaving] = useState(false);
-  const [subscriptionModel, setSubscriptionModel] = useState<'free' | 'paid'>('free');
+  const [subscriptionModel, setSubscriptionModel] = useState<BillingModel>('free');
   const [subModelSaving, setSubModelSaving] = useState(false);
 
   const fetchClients = useCallback(async () => {
@@ -149,43 +172,44 @@ export default function AdminClientsScreen() {
     setRefreshing(false);
   };
 
-  const saveSubscriptionModel = async (model: 'free' | 'paid') => {
+  const saveSubscriptionModel = async (model: BillingModel) => {
+    if (model === subscriptionModel) return;
+    const previous = subscriptionModel;
     setSubModelSaving(true);
     setSubscriptionModel(model);
-    await supabase.from('app_settings').upsert(
+    // Paid has no "Unlimited" choice; Free's default is Unlimited.
+    if (!MODEL_PLANS[model].includes(applyPlan)) setApplyPlan(MODEL_PLANS[model][0]);
+    const { error } = await supabase.from('app_settings').upsert(
       { key: 'subscription_model', value: model },
       { onConflict: 'key' }
     );
     setSubModelSaving(false);
-    showAlert('Saved', `Subscription model set to "${model}".`);
-  };
-
-  // ── Compute expires_at from plan + customDays ─────────────────────────────
-  const computeExpiresAt = (planName: PlanName, customDays: string): string | null => {
-    if (planName === 'unlimited') return null;
-    let days = 0;
-    if (planName === '30days') days = 30;
-    else if (planName === '1year') days = 365;
-    else if (planName === 'custom') days = parseInt(customDays, 10) || 30;
-    return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+    if (error) {
+      setSubscriptionModel(previous);
+      showAlert('Save Error', error.message);
+    } else {
+      showAlert('Saved', model === 'free'
+        ? 'Billing model is now Free. Everything is enabled and payment options are hidden.'
+        : 'Billing model is now Paid. Clients whose validity has ended become read-only.');
+    }
   };
 
   const handleOpenEdit = (client: ClientWithSub) => {
+    const plan = (client.subscription_plan as PlanName) || 'unlimited';
     setSelectedClient(client);
     setEditName(client.full_name || '');
     setEditPhone(client.phone || '');
     setEditIsActive(client.is_active !== false);
-    setEditSubPlan((client.subscription_plan as PlanName) || 'unlimited');
+    setEditSubPlan(plan);
+    setInitialPlan(plan);
     setEditSubCustomDays('');
-    setEditSubFrom((client as any).subscription_starts_at?.split('T')[0] ?? '');
-    setEditSubTo(client.subscription_expires_at?.split('T')[0] ?? '');
 
+    let days = '30';
     if (client.valid_until) {
-      const remainingDays = Math.max(0, Math.ceil((new Date(client.valid_until).getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
-      setEditValidityDays(String(remainingDays));
-    } else {
-      setEditValidityDays('30');
+      days = String(Math.max(0, Math.ceil((new Date(client.valid_until).getTime() - Date.now()) / (1000 * 60 * 60 * 24))));
     }
+    setEditValidityDays(days);
+    setInitialDays(days);
 
     setModalVisible(true);
   };
@@ -194,9 +218,18 @@ export default function AdminClientsScreen() {
     if (!selectedClient) return;
     setSaving(true);
 
-    const days = parseInt(editValidityDays, 10) || 30;
-    const newValidUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-    const newExpiresAt = editSubTo || computeExpiresAt(editSubPlan, editSubCustomDays);
+    // Validity is only touched when the admin changed the plan or the number of days, so saving
+    // a name or phone never resets a client's validity.
+    let validityFields: Record<string, unknown> = {};
+    if (editSubPlan !== initialPlan || (editSubPlan === 'custom' && editSubCustomDays)) {
+      validityFields = planProfileFields(editSubPlan, editSubCustomDays);
+    } else if (editValidityDays !== initialDays) {
+      const days = parseInt(editValidityDays, 10);
+      if (days > 0) {
+        const until = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+        validityFields = { valid_until: until, subscription_expires_at: until };
+      }
+    }
 
     const { error } = await supabase
       .from('profiles')
@@ -204,10 +237,7 @@ export default function AdminClientsScreen() {
         full_name: editName.trim() || null,
         phone: editPhone.trim() || null,
         is_active: editIsActive,
-        valid_until: newValidUntil,
-        subscription_plan: editSubPlan,
-        subscription_expires_at: newExpiresAt || null,
-        subscription_starts_at: editSubFrom || null,
+        ...validityFields,
       } as any)
       .eq('id', selectedClient.id);
 
@@ -258,34 +288,38 @@ export default function AdminClientsScreen() {
     );
   };
 
-  // ── Apply-to-all subscription ─────────────────────────────────────────────
-  const handleApplyToAll = async () => {
-    if (applyAllPlan === 'custom' && (!applyAllCustomDays || isNaN(parseInt(applyAllCustomDays, 10)))) {
-      showAlert('Invalid', 'Please enter a valid number of days for Custom plan.');
+  // ── Apply the chosen plan to everyone, or to one searched client ─────────
+  const handleApplyPlan = async () => {
+    if (applyPlan === 'custom' && !(parseInt(applyCustomDays, 10) > 0)) {
+      showAlert('Invalid', 'Please enter a valid number of days for the Custom plan.');
       return;
     }
+    const targets = applyScope === 'all' ? nonAdminClients : (pickedClient ? [pickedClient] : []);
+    if (targets.length === 0) {
+      showAlert('Pick a client', 'Search and tap a client first.');
+      return;
+    }
+    const planText = PLAN_CHOICE_LABEL[subscriptionModel][applyPlan];
+    const who = applyScope === 'all' ? `all ${targets.length} clients` : (targets[0].full_name || targets[0].email || 'this client');
     showAlert(
-      'Apply to All',
-      `Set "${applyAllPlan}" plan for all ${clients.filter(c => c.role !== 'admin').length} clients?`,
+      'Apply plan',
+      `Set the "${planText}" plan for ${who}? Their validity restarts from today.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Apply',
           onPress: async () => {
-            setApplyAllLoading(true);
-            const newExpiresAt = computeExpiresAt(applyAllPlan, applyAllCustomDays);
-            const ids = clients.filter(c => c.role !== 'admin').map(c => c.id);
+            setApplyLoading(true);
             const { error } = await supabase
               .from('profiles')
-              .update({
-                subscription_plan: applyAllPlan,
-                subscription_expires_at: newExpiresAt,
-              })
-              .in('id', ids);
-            setApplyAllLoading(false);
+              .update(planProfileFields(applyPlan, applyCustomDays) as any)
+              .in('id', targets.map(c => c.id));
+            setApplyLoading(false);
             if (error) showAlert('Error', error.message);
             else {
-              showAlert('Done', 'Subscription applied to all clients.');
+              showAlert('Done', `Plan applied to ${who}.`);
+              setPickedClient(null);
+              setClientQuery('');
               fetchClients();
             }
           },
@@ -335,8 +369,6 @@ export default function AdminClientsScreen() {
     const isExpired = item.valid_until ? new Date(item.valid_until) < new Date() : false;
     const isAdminRole = item.role === 'admin';
     const subPlan = item.subscription_plan || 'unlimited';
-    const subExpiry = item.subscription_expires_at;
-    const subExpired = subExpiry ? new Date(subExpiry) < new Date() : false;
 
     return (
       <View style={styles.clientCard}>
@@ -354,11 +386,9 @@ export default function AdminClientsScreen() {
                 : null}
             {item.dob ? <Text style={styles.clientSub}>🎂 DOB: {item.dob}</Text> : null}
             <Text style={styles.clientSub}>
-              ⏳ Validity: {item.valid_until ? formatDate(item.valid_until) : '30 days'} {isExpired ? '(EXPIRED)' : ''}
+              ⏳ Validity: {item.valid_until ? `until ${formatDate(item.valid_until)}` : 'never expires'}{isExpired ? ' (EXPIRED)' : ''}
             </Text>
-            <Text style={styles.clientSub}>
-              📋 Plan: {subPlan}{subExpiry ? ` · expires ${formatDate(subExpiry)}${subExpired ? ' (EXPIRED)' : ''}` : ''}
-            </Text>
+            {!isAdminRole && <Text style={styles.clientSub}>📋 Plan: {PLAN_CHOICE_LABEL.paid[subPlan as PlanName] ?? subPlan}</Text>}
           </View>
 
           <View style={styles.statusCol}>
@@ -457,7 +487,7 @@ export default function AdminClientsScreen() {
         <Text style={[styles.otpSettingLabel, { marginTop: 16 }]}>Mobile number verification</Text>
         <Text style={styles.cardHint}>
           {verifiedCount} of {nonAdminClients.length} users have a verified mobile number.
-          Turn this on to make every user verify one (by SMS) right after they log in. Do this, and wait until everyone is verified, before switching Login Method to SMS OTP. Needs the verify-phone function and MSG91.
+          Turn this on to ask every user (never you, the admin) to verify one by SMS. They see a popup once a day and can skip it up to 8 times; after that it can no longer be skipped. Until they verify, a "Verify your mobile number" link stays at the bottom of their dashboard. Wait until everyone is verified before switching Login Method to SMS OTP. Needs the verify-phone function and MSG91.
         </Text>
         <View style={styles.planRow}>
           {([true, false] as const).map((on) => (
@@ -480,65 +510,42 @@ export default function AdminClientsScreen() {
         )}
       </Card>
 
-      {/* Subscription Model & Apply-to-all card */}
+      {/* Subscription card: billing model, plan, who it applies to, and the price */}
       <Card title="📦 Subscription Model">
-        <Text style={styles.cardHint}>Set one subscription plan for all non-admin clients at once.</Text>
+        <Text style={styles.otpSettingLabel}>Billing Model</Text>
+        <View style={styles.radioGroup}>
+          <Radio label="Free" selected={subscriptionModel === 'free'} disabled={subModelSaving} onPress={() => saveSubscriptionModel('free')} />
+          <Radio label="Paid" selected={subscriptionModel === 'paid'} disabled={subModelSaving} onPress={() => saveSubscriptionModel('paid')} />
+        </View>
+        <Text style={styles.cardHint}>
+          {subscriptionModel === 'free'
+            ? 'Free: nothing is restricted and no payment options are shown to clients.'
+            : 'Paid: when a client\'s validity ends they can still log in and view data, but adding, editing and deleting are switched off until they subscribe.'}
+        </Text>
 
-        {/* Subscription Model toggle */}
-        <Text style={[styles.otpSettingLabel, { marginBottom: 6 }]}>Billing Model</Text>
-        <View style={[styles.planRow, { marginBottom: 12 }]}>
-          {(['free', 'paid'] as const).map((model) => (
-            <TouchableOpacity
-              key={model}
-              style={[styles.planChip, subscriptionModel === model && styles.planChipActive]}
-              onPress={() => !subModelSaving && saveSubscriptionModel(model)}
-            >
-              <Text style={[styles.planChipText, subscriptionModel === model && styles.planChipTextActive]}>
-                {model === 'free' ? 'Free (Unlimited)' : 'Paid'}
-              </Text>
-            </TouchableOpacity>
+        <Text style={[styles.otpSettingLabel, { marginTop: 6 }]}>Plan</Text>
+        <View style={styles.radioGroup}>
+          {MODEL_PLANS[subscriptionModel].map(p => (
+            <Radio key={p} label={PLAN_CHOICE_LABEL[subscriptionModel][p]} selected={applyPlan === p} onPress={() => setApplyPlan(p)} />
           ))}
         </View>
-
-        {/* Plan duration picker */}
-        <Text style={[styles.otpSettingLabel, { marginBottom: 6 }]}>Apply Plan to All Clients</Text>
-        <View style={styles.planRow}>
-          {(['unlimited', '30days', '1year', 'custom'] as PlanName[]).map(p => (
-            <TouchableOpacity
-              key={p}
-              style={[styles.planChip, applyAllPlan === p && styles.planChipActive]}
-              onPress={() => setApplyAllPlan(p)}
-            >
-              <Text style={[styles.planChipText, applyAllPlan === p && styles.planChipTextActive]}>
-                {p === 'unlimited' ? '∞ Unlimited' : p === '30days' ? '30 Days Trial' : p === '1year' ? '1 Year' : 'Custom'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        {applyAllPlan === 'custom' && (
+        {applyPlan === 'custom' && (
           <FormField
             label="Custom Days"
-            value={applyAllCustomDays}
-            onChangeText={setApplyAllCustomDays}
+            value={applyCustomDays}
+            onChangeText={setApplyCustomDays}
             placeholder="e.g. 90"
             keyboardType="numeric"
           />
         )}
-        <Button
-          title="Apply to All Clients"
-          onPress={handleApplyToAll}
-          loading={applyAllLoading}
-          style={{ marginTop: 4 }}
-        />
-      </Card>
 
-      {/* Subscription Pricing card — only when paid model */}
-      {subscriptionModel === 'paid' && plans.length > 0 && (
-        <Card title="💰 Subscription Pricing">
-          <Text style={styles.cardHint}>Set pricing shown to clients on the Activate screen.</Text>
-          {plans.filter(plan => plan.name !== 'unlimited').map(plan => (
-            <View key={plan.id} style={styles.pricingRow}>
-              <Text style={styles.pricingLabel}>{plan.label}</Text>
+        {/* Pricing for the selected plan (Paid model only) */}
+        {subscriptionModel === 'paid' && (() => {
+          const plan = plans.find(p => p.name === applyPlan);
+          if (!plan) return null;
+          return (
+            <View style={styles.pricingRow}>
+              <Text style={styles.pricingLabel}>Pricing · {plan.label}</Text>
               <View style={styles.pricingInputs}>
                 <View style={styles.pricingField}>
                   <Text style={styles.pricingFieldLabel}>Per Tenant (₹)</Text>
@@ -563,16 +570,61 @@ export default function AdminClientsScreen() {
                   />
                 </View>
               </View>
+              <Button title="Save Pricing" variant="ghost" onPress={handleSavePricing} loading={pricingSaving} style={{ marginTop: 8 }} />
             </View>
-          ))}
-          <Button
-            title="Save Pricing"
-            onPress={handleSavePricing}
-            loading={pricingSaving}
-            style={{ marginTop: 8 }}
-          />
-        </Card>
-      )}
+          );
+        })()}
+
+        <Text style={[styles.otpSettingLabel, { marginTop: 14 }]}>Apply this plan to</Text>
+        <View style={styles.radioGroup}>
+          <Radio label="All clients" selected={applyScope === 'all'} onPress={() => setApplyScope('all')} />
+          <Radio label="One client (search)" selected={applyScope === 'one'} onPress={() => setApplyScope('one')} />
+        </View>
+
+        {applyScope === 'one' && (
+          <View style={{ marginBottom: 8 }}>
+            <View style={styles.pickSearch}>
+              <Ionicons name="search-outline" size={16} color={COLORS.muted} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search by name, email or phone"
+                placeholderTextColor={COLORS.muted}
+                value={clientQuery}
+                onChangeText={t => { setClientQuery(t); setPickedClient(null); }}
+              />
+            </View>
+            {pickedClient ? (
+              <Text style={styles.pickedText}>
+                Selected: {pickedClient.full_name || pickedClient.email}
+                {pickedClient.valid_until ? ` · valid until ${formatDate(pickedClient.valid_until)}` : ' · never expires'}
+              </Text>
+            ) : clientQuery.trim().length > 0 ? (
+              nonAdminClients
+                .filter(c => {
+                  const q = clientQuery.trim().toLowerCase();
+                  return (c.full_name || '').toLowerCase().includes(q)
+                    || (c.email || '').toLowerCase().includes(q)
+                    || (c.phone || '').includes(q)
+                    || (c.phone_number || '').includes(q);
+                })
+                .slice(0, 6)
+                .map(c => (
+                  <TouchableOpacity key={c.id} style={styles.pickRow} onPress={() => setPickedClient(c)}>
+                    <Text style={styles.pickName}>{c.full_name || 'Unnamed'}</Text>
+                    <Text style={styles.pickSub}>{c.email || c.phone_number || c.phone || ''}</Text>
+                  </TouchableOpacity>
+                ))
+            ) : null}
+          </View>
+        )}
+
+        <Button
+          title={applyScope === 'all' ? 'Apply to All Clients' : 'Apply to Selected Client'}
+          onPress={handleApplyPlan}
+          loading={applyLoading}
+          style={{ marginTop: 4 }}
+        />
+      </Card>
 
       <View style={styles.searchWrap}>
         <Ionicons name="search-outline" size={18} color={COLORS.muted} />
@@ -627,49 +679,30 @@ export default function AdminClientsScreen() {
                 keyboardType="phone-pad"
               />
 
-              <FormField
-                label="Validity Days (from now)"
-                value={editValidityDays}
-                onChangeText={setEditValidityDays}
-                placeholder="e.g. 30"
-                keyboardType="numeric"
-              />
-
-              {/* Subscription plan picker */}
-              <Text style={styles.subPlanLabel}>Subscription Plan</Text>
-              <View style={styles.planRow}>
+              {/* Subscription plan: picking a different plan restarts the validity from today */}
+              <Text style={styles.subPlanLabel}>Plan</Text>
+              <View style={styles.radioGroup}>
                 {PLAN_OPTIONS.map(p => (
-                  <TouchableOpacity
-                    key={p}
-                    style={[styles.planChip, editSubPlan === p && styles.planChipActive]}
-                    onPress={() => setEditSubPlan(p)}
-                  >
-                    <Text style={[styles.planChipText, editSubPlan === p && styles.planChipTextActive]}>
-                      {p === 'unlimited' ? '∞ Unlimited' : p === '30days' ? '30 Days' : p === '1year' ? '1 Year' : 'Custom'}
-                    </Text>
-                  </TouchableOpacity>
+                  <Radio key={p} label={PLAN_CHOICE_LABEL.paid[p]} selected={editSubPlan === p} onPress={() => setEditSubPlan(p)} />
                 ))}
               </View>
-              {editSubPlan === 'custom' && (
+              {editSubPlan === 'custom' ? (
                 <FormField
-                  label="Custom Days"
+                  label="Custom Days (from today)"
                   value={editSubCustomDays}
                   onChangeText={setEditSubCustomDays}
                   placeholder="e.g. 90"
                   keyboardType="numeric"
                 />
-              )}
-
-              <DatePickerField
-                label="Subscription From"
-                value={editSubFrom}
-                onChange={setEditSubFrom}
-              />
-              <DatePickerField
-                label="Subscription To"
-                value={editSubTo}
-                onChange={setEditSubTo}
-              />
+              ) : editSubPlan !== 'unlimited' && editSubPlan === initialPlan ? (
+                <FormField
+                  label="Days of validity left"
+                  value={editValidityDays}
+                  onChangeText={setEditValidityDays}
+                  placeholder="e.g. 30"
+                  keyboardType="numeric"
+                />
+              ) : null}
 
               <View style={styles.toggleRow}>
                 <Text style={styles.toggleLabel}>Client Account Status</Text>
@@ -821,6 +854,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: 12,
   },
+  radioGroup: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, rowGap: 6, marginTop: 6, marginBottom: 10 },
+  radioRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  radioOuter: {
+    width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: COLORS.border,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.white,
+  },
+  radioOuterOn: { borderColor: COLORS.primary },
+  radioInner: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.primary },
+  radioLabel: { fontSize: 14, color: COLORS.muted, fontWeight: '500' },
+  radioLabelOn: { color: COLORS.text, fontWeight: '700' },
+  pickSearch: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1, borderColor: COLORS.border, borderRadius: 8,
+    paddingHorizontal: 10, backgroundColor: COLORS.white,
+  },
+  pickRow: { paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  pickName: { fontSize: 14, fontWeight: '600', color: COLORS.text },
+  pickSub: { fontSize: 12, color: COLORS.muted },
+  pickedText: { fontSize: 13, color: COLORS.success, fontWeight: '600', marginTop: 8 },
   toggleLabel: { fontSize: 14, fontWeight: '600', color: COLORS.text },
   modalBtns: { flexDirection: 'row', gap: 10, marginTop: 16 },
 });

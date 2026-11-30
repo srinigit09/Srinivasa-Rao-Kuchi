@@ -133,9 +133,7 @@ Deno.serve(async (req) => {
       if (profile.is_active === false) {
         return json({ error: 'Your account has been deactivated. Contact the administrator.' }, 403);
       }
-      if (profile.valid_until && new Date(profile.valid_until) < new Date()) {
-        return json({ error: 'Your validity period has expired. Contact the administrator.' }, 403);
-      }
+      // An expired account may still sign in: the app opens it in read-only mode.
 
       if (!profile.phone_number) {
         const { error } = await admin.from('profiles').update({ phone_number: phone }).eq('id', userId);

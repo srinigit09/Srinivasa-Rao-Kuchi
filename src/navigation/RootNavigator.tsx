@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { ActivityIndicator, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { COLORS } from '../constants';
 import { BuildingType } from '../types';
-import { supabase } from '../lib/supabase';
+import { usePhonePrompt } from '../hooks/usePhonePrompt';
+import { withWriteAccess } from '../components/common/SubscribeGuard';
 
 // Auth
 import LoginScreen from '../screens/auth/LoginScreen';
 import OTPScreen from '../screens/auth/OTPScreen';
-import ProfileSetupScreen from '../screens/auth/ProfileSetupScreen';
 import VerifyPhoneScreen from '../screens/auth/VerifyPhoneScreen';
 
 // Main
@@ -59,7 +59,6 @@ export type RootStackParamList = {
 export type AuthStackParamList = {
   Login: undefined;
   OTP: { email?: string; phone?: string };
-  ProfileSetup: { email?: string; phone?: string };
   VerifyPhone: undefined;
 };
 
@@ -96,6 +95,7 @@ export type AppStackParamList = {
   NoticePeriodTenants: { buildingId?: string; buildingName?: string };
   AdminClients: undefined;
   Activate: undefined;
+  VerifyPhone: undefined;
 
   // Maintenance & Society routes
   Maintenance: { buildingId?: string; buildingName?: string };
@@ -151,6 +151,31 @@ const MainTabs = () => {
   );
 };
 
+// Screens that add or change data. Once a Paid-model account's validity has ended they show a
+// read-only notice with the subscribe link instead of the form.
+const GuardedAddEditBuilding = withWriteAccess(AddEditBuildingScreen);
+const GuardedAddEditUnit = withWriteAccess(AddEditUnitScreen);
+const GuardedAddNewTenant = withWriteAccess(AddNewTenantScreen);
+const GuardedAddTenantStep1 = withWriteAccess(AddTenantStep1Screen);
+const GuardedAddTenantStep2 = withWriteAccess(AddTenantStep2Screen);
+const GuardedAddTenantStep3 = withWriteAccess(AddTenantStep3Screen);
+const GuardedRecordPayment = withWriteAccess(RecordPaymentScreen);
+const GuardedEditTenant = withWriteAccess(EditTenantScreen);
+const GuardedMoveOut = withWriteAccess(MoveOutScreen);
+const GuardedAddEditMaintenance = withWriteAccess(AddEditMaintenanceRequestScreen);
+const GuardedAddEditVendor = withWriteAccess(AddEditVendorScreen);
+const GuardedAddEditNotice = withWriteAccess(AddEditNoticeScreen);
+
+// Opened from the "Verify your mobile number" link at the bottom of the dashboard.
+const VerifyPhoneRoute = ({ navigation }: NativeStackScreenProps<AppStackParamList, 'VerifyPhone'>) => (
+  <VerifyPhoneScreen
+    onSkip={() => navigation.goBack()}
+    skipLabel="Not now"
+    signOutLink={false}
+    onVerified={() => navigation.goBack()}
+  />
+);
+
 const AppNavigator = () => (
   <AppStack.Navigator
     screenOptions={{
@@ -162,15 +187,15 @@ const AppNavigator = () => (
   >
     <AppStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
     <AppStack.Screen name="Tenants" component={TenantsScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddEditBuilding" component={AddEditBuildingScreen} options={{ title: 'Property / Society' }} />
+    <AppStack.Screen name="AddEditBuilding" component={GuardedAddEditBuilding} options={{ title: 'Property / Society' }} />
     <AppStack.Screen name="BuildingDetail" component={BuildingDetailScreen} options={{ title: 'Property Details' }} />
-    <AppStack.Screen name="AddEditUnit" component={AddEditUnitScreen} options={{ title: 'Unit / Flat' }} />
-    <AppStack.Screen name="AddNewTenant" component={AddNewTenantScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddTenantStep1" component={AddTenantStep1Screen} options={{ title: 'Add Occupant (1/3)' }} />
-    <AppStack.Screen name="AddTenantStep2" component={AddTenantStep2Screen} options={{ title: 'Add Occupant (2/3)' }} />
-    <AppStack.Screen name="AddTenantStep3" component={AddTenantStep3Screen} options={{ title: 'Add Occupant (3/3)' }} />
+    <AppStack.Screen name="AddEditUnit" component={GuardedAddEditUnit} options={{ title: 'Unit / Flat' }} />
+    <AppStack.Screen name="AddNewTenant" component={GuardedAddNewTenant} options={{ headerShown: false }} />
+    <AppStack.Screen name="AddTenantStep1" component={GuardedAddTenantStep1} options={{ title: 'Add Occupant (1/3)' }} />
+    <AppStack.Screen name="AddTenantStep2" component={GuardedAddTenantStep2} options={{ title: 'Add Occupant (2/3)' }} />
+    <AppStack.Screen name="AddTenantStep3" component={GuardedAddTenantStep3} options={{ title: 'Add Occupant (3/3)' }} />
     <AppStack.Screen name="TenantProfile" component={TenantProfileScreen} options={{ title: 'Resident Profile' }} />
-    <AppStack.Screen name="RecordPayment" component={RecordPaymentScreen} options={{ headerShown: false }} />
+    <AppStack.Screen name="RecordPayment" component={GuardedRecordPayment} options={{ headerShown: false }} />
     <AppStack.Screen name="PaymentHistory" component={PaymentHistoryScreen} options={{ title: 'Payment History' }} />
     <AppStack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />
     <AppStack.Screen name="VacantUnits" component={VacantUnitsScreen} options={{ headerShown: false }} />
@@ -178,19 +203,20 @@ const AppNavigator = () => (
     <AppStack.Screen name="OccupiedTenants" component={OccupiedTenantsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="CollectedPayments" component={CollectedPaymentsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="Outstanding" component={OutstandingScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="EditTenant" component={EditTenantScreen} options={{ title: 'Edit Resident Details' }} />
-    <AppStack.Screen name="MoveOut" component={MoveOutScreen} options={{ title: 'Move Out' }} />
+    <AppStack.Screen name="EditTenant" component={GuardedEditTenant} options={{ title: 'Edit Resident Details' }} />
+    <AppStack.Screen name="MoveOut" component={GuardedMoveOut} options={{ title: 'Move Out' }} />
     <AppStack.Screen name="NoticePeriodTenants" component={NoticePeriodTenantsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="AdminClients" component={AdminClientsScreen} options={{ title: 'Admin Clients' }} />
     <AppStack.Screen name="Activate" component={ActivateScreen} options={{ headerShown: false }} />
+    <AppStack.Screen name="VerifyPhone" component={VerifyPhoneRoute} options={{ headerShown: false }} />
 
     {/* Maintenance & Society Screens */}
     <AppStack.Screen name="Maintenance" component={MaintenanceScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddEditMaintenanceRequest" component={AddEditMaintenanceRequestScreen} options={{ title: 'Service Request' }} />
+    <AppStack.Screen name="AddEditMaintenanceRequest" component={GuardedAddEditMaintenance} options={{ title: 'Service Request' }} />
     <AppStack.Screen name="VendorsDirectory" component={VendorsDirectoryScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddEditVendor" component={AddEditVendorScreen} options={{ title: 'Technician Contact' }} />
+    <AppStack.Screen name="AddEditVendor" component={GuardedAddEditVendor} options={{ title: 'Technician Contact' }} />
     <AppStack.Screen name="SocietyNotices" component={SocietyNoticesScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddEditNotice" component={AddEditNoticeScreen} options={{ title: 'Society Notice' }} />
+    <AppStack.Screen name="AddEditNotice" component={GuardedAddEditNotice} options={{ title: 'Society Notice' }} />
   </AppStack.Navigator>
 );
 
@@ -201,44 +227,26 @@ const AuthNavigator = () => (
   </AuthStack.Navigator>
 );
 
-// Shown once, to a signed-in user whose profile has no name yet.
-const ProfileSetupNavigator = () => (
+// Full-screen "verify your mobile number" prompt. onSkip is set for the daily, skippable prompt;
+// without it (all skips used up) the only ways out are verifying or signing out.
+const VerifyPhoneNavigator = ({ onSkip, skipsLeft }: { onSkip?: () => void; skipsLeft?: number }) => (
   <AuthStack.Navigator screenOptions={{ headerShown: false }}>
-    <AuthStack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
-  </AuthStack.Navigator>
-);
-
-// Shown to a signed-in user who has no verified mobile number, while the admin requires one.
-const VerifyPhoneNavigator = () => (
-  <AuthStack.Navigator screenOptions={{ headerShown: false }}>
-    <AuthStack.Screen name="VerifyPhone" component={VerifyPhoneScreen} />
+    <AuthStack.Screen name="VerifyPhone">
+      {() => <VerifyPhoneScreen onSkip={onSkip} skipsLeft={onSkip ? skipsLeft : undefined} />}
+    </AuthStack.Screen>
   </AuthStack.Navigator>
 );
 
 export default function RootNavigator() {
-  const { session, profile, loading } = useAuth();
-  const needsProfileSetup = !!session && !!profile && !profile.full_name;
-
-  // app_settings.require_phone_verification, read after login. null = not read yet.
-  // Fails open: if the setting can't be read, nobody is locked out of the app.
-  const [phoneRequired, setPhoneRequired] = useState<boolean | null>(null);
+  const { session, profile, settings, loading } = useAuth();
   const userId = session?.user?.id;
-  useEffect(() => {
-    if (!userId) { setPhoneRequired(null); return; }
-    let cancelled = false;
-    supabase.from('app_settings').select('value').eq('key', 'require_phone_verification').maybeSingle()
-      .then(
-        ({ data }) => { if (!cancelled) setPhoneRequired((data as any)?.value === 'true'); },
-        () => { if (!cancelled) setPhoneRequired(false); },
-      );
-    return () => { cancelled = true; };
-  }, [userId]);
 
-  const needsPhoneVerification =
-    !!session && !!profile && phoneRequired === true && profile.role !== 'admin' && !profile.phone_number;
-  const waitingForSetting = !!session && !!profile && phoneRequired === null;
+  // The admin switch is on, and this user (never the admin) has no verified number yet.
+  const phoneNeeded =
+    !!session && !!profile && settings.requirePhone && profile.role !== 'admin' && !profile.phone_number;
+  const phonePrompt = usePhonePrompt(userId, phoneNeeded);
 
-  if (loading || waitingForSetting) {
+  if (loading || !phonePrompt.ready) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color={COLORS.primary} />
@@ -249,8 +257,8 @@ export default function RootNavigator() {
   return (
     <NavigationContainer>
       {!session ? <AuthNavigator />
-        : needsPhoneVerification ? <VerifyPhoneNavigator />
-        : needsProfileSetup ? <ProfileSetupNavigator />
+        : phonePrompt.mode === 'skippable' ? <VerifyPhoneNavigator onSkip={phonePrompt.skip} skipsLeft={phonePrompt.skipsLeft} />
+        : phonePrompt.mode === 'forced' ? <VerifyPhoneNavigator />
         : <AppNavigator />}
     </NavigationContainer>
   );

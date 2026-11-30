@@ -12,6 +12,7 @@ import { COLORS, STATUS_COLOR, STATUS_BG } from '../../constants';
 import { MaintenanceRequest, MaintenanceStatus } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -28,6 +29,8 @@ const STATUS_FILTERS: (MaintenanceStatus | 'All')[] = [
 
 export default function MaintenanceScreen({ navigation, route }: Props) {
   const { user } = useAuth();
+  const guard = useWriteGuard();
+
   const filterBuildingId = (route.params as any)?.buildingId;
   const buildingName = (route.params as any)?.buildingName;
 
@@ -60,7 +63,8 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const deleteRequest = async (id: string) => {
+  const deleteRequest = (id: string) => guard(() => confirmDeleteRequest(id));
+  const confirmDeleteRequest = async (id: string) => {
     Alert.alert('Delete Request', 'Are you sure you want to remove this service request?', [
       { text: 'Cancel', style: 'cancel' },
       {

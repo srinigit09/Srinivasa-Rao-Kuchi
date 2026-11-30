@@ -1,29 +1,39 @@
 import { useAuth } from '../context/AuthContext';
 
 export interface SubscriptionInfo {
-  /** null = unlimited */
+  /** null = no expiry applies */
   daysLeft: number | null;
+  /** validity has ended (only ever true under the Paid model, never for the admin) */
   isExpired: boolean;
+  /** validity ends within 7 days */
   isWarning: boolean;
+  /** expired: the app stays usable for viewing, but add / edit / delete is switched off */
+  isReadOnly: boolean;
+  /** show the "Please subscribe" link: from 7 days before expiry onwards */
+  showSubscribe: boolean;
   plan: string;
 }
 
+const WARNING_DAYS = 7;
+
+// profiles.valid_until is the single expiry date. The admin switch Free / Paid decides whether
+// it is enforced: under Free nothing is ever restricted and no payment options are shown.
 export function useSubscription(): SubscriptionInfo {
-  const { profile } = useAuth();
+  const { profile, settings } = useAuth();
 
-  const plan = (profile as any)?.subscription_plan ?? 'unlimited';
-  const expiresAt: string | null = (profile as any)?.subscription_expires_at ?? null;
+  const plan = profile?.subscription_plan ?? 'unlimited';
+  const none: SubscriptionInfo = {
+    daysLeft: null, isExpired: false, isWarning: false, isReadOnly: false, showSubscribe: false, plan,
+  };
 
-  // Unlimited plan or no expiry → no restriction
-  if (plan === 'unlimited' || !expiresAt) {
-    return { daysLeft: null, isExpired: false, isWarning: false, plan };
+  if (!profile || profile.role === 'admin' || settings.subscriptionModel !== 'paid' || !profile.valid_until) {
+    return none;
   }
 
-  const msLeft = new Date(expiresAt).getTime() - Date.now();
-  const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+  const msLeft = new Date(profile.valid_until).getTime() - Date.now();
+  const isExpired = msLeft <= 0;
+  const daysLeft = isExpired ? 0 : Math.ceil(msLeft / (24 * 60 * 60 * 1000));
+  const isWarning = !isExpired && daysLeft <= WARNING_DAYS;
 
-  const isExpired = daysLeft <= 0;
-  const isWarning = !isExpired && daysLeft <= 7;
-
-  return { daysLeft: Math.max(0, daysLeft), isExpired, isWarning, plan };
+  return { daysLeft, isExpired, isWarning, isReadOnly: isExpired, showSubscribe: isExpired || isWarning, plan };
 }

@@ -10,11 +10,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
+import { useSubscription } from '../../hooks/useSubscription';
+import { shouldShowExpiryReminder } from '../../lib/expiryReminder';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
-import { formatCurrency, formatMonth, isOverdue } from '../../utils';
+import { formatCurrency, formatMonth, isOverdue, showAlert } from '../../utils';
 import Card from '../../components/common/Card';
 import StatusBadge from '../../components/common/StatusBadge';
 import SubscriptionBanner from '../../components/common/SubscriptionBanner';
+import { SubscribeLink } from '../../components/common/SubscribeGuard';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { BuildingType } from '../../types';
 
@@ -51,7 +54,10 @@ interface DashboardData {
 
 
 export default function DashboardScreen({ navigation }: Props) {
-  const { user, signOut } = useAuth();
+  const { user, profile, settings, signOut } = useAuth();
+  const { isReadOnly, showSubscribe, isWarning, daysLeft } = useSubscription();
+  // "Verify your mobile number" link: while the admin switch is on and this user has no verified number.
+  const showVerifyPhone = settings.requirePhone && profile?.role !== 'admin' && !profile?.phone_number;
   const { selectedBuildingId, setSelectedBuildingId } = useSelectedBuilding();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,6 +149,24 @@ export default function DashboardScreen({ navigation }: Props) {
     // to snap shut whenever a data refresh completed while it was open.
   }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+
+  // "Validity ending soon" alert: from 7 days before expiry, at most twice a day.
+  useEffect(() => {
+    if (!isWarning || !user) return;
+    let cancelled = false;
+    shouldShowExpiryReminder(user.id).then(show => {
+      if (!show || cancelled) return;
+      showAlert(
+        'Your validity is ending soon',
+        `Your validity ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}. Please subscribe to continue the services without interruption.`,
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Subscribe', onPress: () => navigation.navigate('Activate') },
+        ],
+      );
+    });
+    return () => { cancelled = true; };
+  }, [isWarning, daysLeft, user?.id]);
 
   // ── derived stats — always filtered by selected building ─────────────────
   const selectedBuilding = data?.buildings.find(b => b.id === selectedBuildingId);
@@ -238,7 +262,7 @@ export default function DashboardScreen({ navigation }: Props) {
           {/* Trigger row — always visible */}
           <TouchableOpacity
             style={styles.dropdownTriggerRow}
-            onPress={() => setDropdownOpen(v => !v)}
+            onPress={() => { if ((data?.buildings ?? []).length > 0) setDropdownOpen(v => !v); }}
             activeOpacity={0.8}
           >
             <Ionicons name="business-outline" size={16} color="#fff" />
@@ -255,33 +279,29 @@ export default function DashboardScreen({ navigation }: Props) {
           </TouchableOpacity>
 
           {/* List — appears inside the same box below the trigger row */}
-          {dropdownOpen && (
+          {dropdownOpen && (data?.buildings ?? []).length > 0 && (
             <View style={styles.dropdownList}>
-              {(data?.buildings ?? []).length === 0 ? (
-                <Text style={styles.dropdownEmptyText}>No properties found</Text>
-              ) : (
-                (data?.buildings ?? []).map(item => {
-                  const isSelected = selectedBuildingId === item.id;
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={[styles.dropdownListItem, isSelected && styles.dropdownListItemActive]}
-                      onPress={() => { setSelectedBuildingId(item.id); setDropdownOpen(false); }}
-                    >
-                      <Ionicons name="business-outline" size={16} color={isSelected ? COLORS.primary : 'rgba(255,255,255,0.7)'} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.dropdownListItemText, isSelected && styles.dropdownListItemTextActive]}>
-                          {item.name}
-                        </Text>
-                        <Text style={styles.dropdownListItemSub}>
-                          {getPropBadge(item.building_type)} · {item.total_units} units · {item.vacant_units} vacant
-                        </Text>
-                      </View>
-                      {isSelected && <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />}
-                    </TouchableOpacity>
-                  );
-                })
-              )}
+              {(data?.buildings ?? []).map(item => {
+                const isSelected = selectedBuildingId === item.id;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.dropdownListItem, isSelected && styles.dropdownListItemActive]}
+                    onPress={() => { setSelectedBuildingId(item.id); setDropdownOpen(false); }}
+                  >
+                    <Ionicons name="business-outline" size={16} color={isSelected ? COLORS.primary : 'rgba(255,255,255,0.7)'} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.dropdownListItemText, isSelected && styles.dropdownListItemTextActive]}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.dropdownListItemSub}>
+                        {getPropBadge(item.building_type)} · {item.total_units} units · {item.vacant_units} vacant
+                      </Text>
+                    </View>
+                    {isSelected && <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           )}
         </View>
@@ -290,10 +310,16 @@ export default function DashboardScreen({ navigation }: Props) {
       {/* ── Quick Actions ── */}
       <View style={styles.quickActionsPanel}>
         <QuickActionBtn label="Occupants" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
-        <QuickActionBtn label="Add Resident" icon="person-add-outline" onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
-        <QuickActionBtn label="Record Payment" icon="cash-outline" onPress={() => navigation.navigate('OccupiedTenants', {})} />
+        <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
+        <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly} onPress={() => navigation.navigate('OccupiedTenants', {})} />
         <QuickActionBtn label="Notices" icon="megaphone-outline" onPress={() => navigation.navigate('SocietyNotices' as any, buildingParam)} />
       </View>
+      {/* Validity ended: add / edit buttons above are switched off, the way to continue is right below them */}
+      {isReadOnly && (
+        <View style={styles.disabledNote}>
+          <SubscribeLink light />
+        </View>
+      )}
 
       {/* ── Subscription Banner ── */}
       <SubscriptionBanner />
@@ -327,7 +353,8 @@ export default function DashboardScreen({ navigation }: Props) {
             value={Math.max(0, displayVacant)}
             icon="key-outline"
             color="#D97706"
-            onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })}
+            onPress={() => { if (!isReadOnly) navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId }); }}
+            disabled={isReadOnly}
             loading={loading}
           />
           <StatCard
@@ -371,6 +398,23 @@ export default function DashboardScreen({ navigation }: Props) {
           </View>
           <Ionicons name="chevron-forward" size={16} color={COLORS.muted} />
         </TouchableOpacity>
+
+        {/* ── Bottom links ── */}
+        {showSubscribe && (
+          <View style={styles.bottomLink}>
+            <SubscribeLink />
+          </View>
+        )}
+        {showVerifyPhone && (
+          <TouchableOpacity
+            style={styles.bottomLink}
+            onPress={() => navigation.navigate('VerifyPhone')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="phone-portrait-outline" size={15} color={COLORS.primary} />
+            <Text style={styles.verifyLinkText}>Verify your mobile number</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
     </View>
@@ -379,8 +423,8 @@ export default function DashboardScreen({ navigation }: Props) {
 
 // ── Sub-components ───────────────────────────────────────────────────────────
 
-const StatCard = ({ label, value, icon, color, onPress, loading }: any) => (
-  <TouchableOpacity style={styles.statCard} onPress={onPress} activeOpacity={0.75}>
+const StatCard = ({ label, value, icon, color, onPress, loading, disabled }: any) => (
+  <TouchableOpacity style={[styles.statCard, disabled && { opacity: 0.45 }]} onPress={onPress} activeOpacity={0.75} disabled={disabled}>
     <Text style={[styles.statLabel, { color }]}>{label}</Text>
     <View style={styles.statValueRow}>
       {loading
@@ -394,8 +438,8 @@ const StatCard = ({ label, value, icon, color, onPress, loading }: any) => (
   </TouchableOpacity>
 );
 
-const QuickActionBtn = ({ label, icon, onPress }: any) => (
-  <TouchableOpacity style={styles.qaBtn} onPress={onPress} activeOpacity={0.75}>
+const QuickActionBtn = ({ label, icon, onPress, disabled }: any) => (
+  <TouchableOpacity style={[styles.qaBtn, disabled && { opacity: 0.4 }]} onPress={onPress} activeOpacity={0.75} disabled={disabled}>
     <View style={styles.qaIconWrap}>
       <Ionicons name={icon} size={18} color={COLORS.primaryDark} />
     </View>
@@ -503,6 +547,24 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.6)',
     textAlign: 'center',
     paddingVertical: 14,
+  },
+  disabledNote: {
+    backgroundColor: COLORS.primaryDark,
+    paddingBottom: 10,
+    alignItems: 'center',
+  },
+  bottomLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+  },
+  verifyLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primary,
+    textDecorationLine: 'underline',
   },
   quickActionsPanel: {
     flexDirection: 'row',

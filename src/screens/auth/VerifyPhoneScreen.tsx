@@ -10,8 +10,13 @@ import Button from '../../components/common/Button';
 import { COLORS } from '../../constants';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// VERIFY MOBILE NUMBER — shown to a signed-in user who has no verified number yet,
-// when the admin has turned on app_settings.require_phone_verification.
+// VERIFY MOBILE NUMBER — for a signed-in user who has no verified number yet, when the admin has
+// turned on app_settings.require_phone_verification.
+//
+// Used three ways:
+//   - daily prompt (onSkip given): the user may skip it; RootNavigator counts the skips (max 8)
+//   - after 8 skips (no onSkip, signOutLink): no way past it except verifying or signing out
+//   - from the dashboard link (onSkip = go back): opened on demand
 //
 // The verify-phone edge function sends an SMS, checks the code with MSG91 and saves the
 // number on THIS user's profile (profiles.phone_number). Because the user is already
@@ -21,7 +26,15 @@ import { COLORS } from '../../constants';
 
 const PHONE_RE = /^[6-9]\d{9}$/;
 
-export default function VerifyPhoneScreen() {
+type Props = {
+  onSkip?: () => void;          // shows the skip button
+  skipLabel?: string;
+  skipsLeft?: number;           // shown next to the skip button
+  signOutLink?: boolean;        // shows "Sign out" (only on the full-screen prompt)
+  onVerified?: () => void;
+};
+
+export default function VerifyPhoneScreen({ onSkip, skipLabel = 'Skip for now', skipsLeft, signOutLink = true, onVerified }: Props) {
   const insets = useSafeAreaInsets();
   const { refreshProfile, signOut } = useAuth();
 
@@ -50,9 +63,10 @@ export default function VerifyPhoneScreen() {
     setLoading(true);
     const { error: fnErr } = await callAuthFunction('verify-phone', { action: 'verify', phone, otp: code });
     if (fnErr) { setLoading(false); setError(fnErr); return; }
-    // Profile now has phone_number, so the navigator moves on by itself.
+    // Profile now has phone_number, so the prompt and the dashboard link both go away.
     await refreshProfile();
     setLoading(false);
+    onVerified?.();
   };
 
   const handleChange = (text: string, index: number) => {
@@ -67,7 +81,7 @@ export default function VerifyPhoneScreen() {
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={[styles.banner, { paddingTop: insets.top + 20 }]}>
         <Text style={styles.bannerTitle}>Verify your mobile number</Text>
-        <Text style={styles.bannerSub}>One-time step. It lets you sign in with your mobile number and keeps all your data.</Text>
+        <Text style={styles.bannerSub}>It lets you sign in with your mobile number and keeps all your data.</Text>
       </View>
 
       <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
@@ -116,9 +130,19 @@ export default function VerifyPhoneScreen() {
           </View>
         )}
 
-        <TouchableOpacity style={styles.linkBtn} onPress={signOut} disabled={loading}>
-          {loading ? <ActivityIndicator size="small" color={COLORS.muted} /> : <Text style={styles.signOutText}>Sign out</Text>}
-        </TouchableOpacity>
+        {onSkip ? (
+          <TouchableOpacity style={styles.linkBtn} onPress={onSkip} disabled={loading}>
+            <Text style={styles.signOutText}>
+              {skipLabel}{skipsLeft !== undefined ? ` (${skipsLeft} skip${skipsLeft === 1 ? '' : 's'} left)` : ''}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {signOutLink ? (
+          <TouchableOpacity style={styles.linkBtn} onPress={signOut} disabled={loading}>
+            {loading ? <ActivityIndicator size="small" color={COLORS.muted} /> : <Text style={styles.signOutText}>Sign out</Text>}
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );

@@ -243,7 +243,12 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
               {/* Trigger row */}
               <TouchableOpacity
                 style={styles.unitDropdownTrigger}
-                onPress={() => { setDropdownOpen(v => !v); setBuildingDropdownOpen(false); if (!dropdownOpen) { setSearch(''); setFiltered(units); } }}
+                onPress={() => {
+                  // Nothing to choose from: don't open an empty box (the "No vacant units" card below explains why).
+                  if (units.length === 0) return;
+                  setDropdownOpen(v => !v); setBuildingDropdownOpen(false);
+                  if (!dropdownOpen) { setSearch(''); setFiltered(units); }
+                }}
                 activeOpacity={0.8}
               >
                 <Ionicons name="home-outline" size={18} color={selected ? COLORS.primary : COLORS.muted} />
@@ -254,7 +259,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
               </TouchableOpacity>
 
               {/* List — opens inside the same box */}
-              {dropdownOpen && (
+              {dropdownOpen && units.length > 0 && (
                 <View style={styles.unitDropdownList}>
                   <View style={styles.unitSearchRow}>
                     <Ionicons name="search" size={15} color={COLORS.muted} />

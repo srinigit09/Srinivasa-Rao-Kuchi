@@ -12,6 +12,7 @@ import { COLORS } from '../../constants';
 import { ServiceVendor, MaintenanceCategory } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -20,6 +21,8 @@ type Props = {
 
 export default function VendorsDirectoryScreen({ navigation }: Props) {
   const { user } = useAuth();
+  const guard = useWriteGuard();
+
   const [vendors, setVendors] = useState<ServiceVendor[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -36,7 +39,8 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const deleteVendor = async (id: string) => {
+  const deleteVendor = (id: string) => guard(() => confirmDeleteVendor(id));
+  const confirmDeleteVendor = async (id: string) => {
     Alert.alert('Remove Vendor', 'Are you sure you want to delete this vendor contact?', [
       { text: 'Cancel', style: 'cancel' },
       {

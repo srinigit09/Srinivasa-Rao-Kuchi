@@ -60,19 +60,15 @@ export default function OTPScreen({ navigation, route }: Props) {
     if (text && index < 5) inputs.current[index + 1]?.focus();
   };
 
-  // Email flow: block deactivated / expired accounts, create the profile on first login.
+  // Email flow: block deactivated accounts, create the profile on first login. An expired account
+  // can still sign in: it opens in read-only mode with a subscribe link (see useSubscription).
   const finaliseEmailLogin = async (userId: string, userEmail: string): Promise<boolean> => {
     const { data: existing } = await supabase
-      .from('profiles').select('id, is_active, valid_until').eq('id', userId).maybeSingle();
+      .from('profiles').select('id, is_active').eq('id', userId).maybeSingle();
 
     if (existing?.is_active === false) {
       await supabase.auth.signOut();
       showAlert('Account Inactive', 'Your account has been deactivated. Contact the administrator.');
-      return false;
-    }
-    if (existing?.valid_until && new Date(existing.valid_until) < new Date()) {
-      await supabase.auth.signOut();
-      showAlert('Subscription Expired', 'Your validity period has expired. Contact the administrator.');
       return false;
     }
 

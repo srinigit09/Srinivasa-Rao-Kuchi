@@ -58,6 +58,10 @@ alter table public.profiles add column if not exists subscription_expires_at    
 alter table public.profiles add column if not exists subscription_tenant_count    integer default 0;
 alter table public.profiles add column if not exists subscription_property_count  integer default 0;
 
+-- Email-login accounts have no phone number. Older databases created this column as NOT NULL.
+alter table public.profiles alter column phone drop not null;
+alter table public.profiles alter column phone_number drop not null;
+
 -- Unique index on phone_number (nulls are allowed and ignored)
 create unique index if not exists profiles_phone_number_key
   on public.profiles (phone_number)
@@ -705,6 +709,67 @@ update auth.users
 
 -- Replaced by admin_session (the admin is tied to one active session, not one phone).
 drop table if exists public.admin_device;
+
+-- The admin never expires. The column's 30-day default used to leave the admin profile with a date
+-- (and the Client Management screen showed "30 days"). No-op once cleared.
+update public.profiles set valid_until = null where role = 'admin' and valid_until is not null;
+
+
+-- ============================================================
+-- 15. READ-ONLY MODE AFTER VALIDITY ENDS
+--     Only when the admin has set the Paid model: a client whose profiles.valid_until is in the past
+--     can still log in and view everything, but adding / changing / deleting data is refused.
+--     Under the Free model, for the admin, and for the service role this never applies, so
+--     switching back to Free re-enables everything at once. (The app also greys out the buttons;
+--     this is the part that can't be bypassed.)
+-- ============================================================
+create or replace function public.is_read_only()
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select coalesce(
+    (select s.value = 'paid' from public.app_settings s where s.key = 'subscription_model')
+    and exists (
+      select 1 from public.profiles p
+       where p.id = auth.uid()
+         and p.role is distinct from 'admin'
+         and p.valid_until is not null
+         and p.valid_until < now()
+    ),
+    false);
+$$;
+
+create or replace function public.block_writes_when_expired()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and public.is_read_only() then
+    raise exception 'Your validity has ended. Please subscribe to continue the services.'
+      using errcode = 'P0001';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'buildings', 'units', 'tenants', 'payments', 'maintenance_requests', 'service_vendors', 'society_notices'
+  ] loop
+    execute format('drop trigger if exists block_writes_when_expired on public.%I', t);
+    execute format(
+      'create trigger block_writes_when_expired before insert or update or delete on public.%I
+         for each row execute function public.block_writes_when_expired()', t);
+  end loop;
+end;
+$$;
 
 -- ────────────────────────────────────────────────────────────
 -- Reload PostgREST schema cache

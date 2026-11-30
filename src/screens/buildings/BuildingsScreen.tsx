@@ -11,6 +11,7 @@ import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Building, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
 
@@ -25,6 +26,7 @@ const getPropertyMeta = (type: BuildingType) => {
 
 export default function BuildingsScreen({ navigation }: Props) {
   const { user } = useAuth();
+  const guard = useWriteGuard();
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -65,7 +67,8 @@ export default function BuildingsScreen({ navigation }: Props) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const deleteBuilding = async (id: string) => {
+  const deleteBuilding = (id: string) => guard(() => confirmDeleteBuilding(id));
+  const confirmDeleteBuilding = async (id: string) => {
     Alert.alert('Delete Property', 'This will also delete all units and occupant data. Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
       {

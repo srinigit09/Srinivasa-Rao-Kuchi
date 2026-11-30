@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSubscription } from '../../hooks/useSubscription';
@@ -7,6 +7,8 @@ import { AppStackParamList } from '../../navigation/RootNavigator';
 
 type Nav = NativeStackNavigationProp<AppStackParamList>;
 
+// Strip under the dashboard header. Only shows under the Paid model, from 7 days before validity ends
+// (see useSubscription), so switching the admin setting back to Free removes it.
 export default function SubscriptionBanner() {
   const { daysLeft, isExpired, isWarning } = useSubscription();
   const navigation = useNavigation<Nav>();
@@ -14,8 +16,8 @@ export default function SubscriptionBanner() {
   if (!isWarning && !isExpired) return null;
 
   const message = isExpired
-    ? 'Your access period has ended. Tap here to reactivate.'
-    : `🌟 Your free period ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}. Tap to continue enjoying RentEase.`;
+    ? 'Your validity has ended. You can view your data, but editing is off. Please subscribe to continue the services.'
+    : `Your validity is expiring soon (${daysLeft} day${daysLeft === 1 ? '' : 's'} left). Please subscribe to continue the services.`;
 
   return (
     <TouchableOpacity

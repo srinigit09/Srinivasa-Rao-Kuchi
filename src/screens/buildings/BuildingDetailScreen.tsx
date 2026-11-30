@@ -11,6 +11,7 @@ import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Unit } from '../../types';
 import { formatCurrency } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'BuildingDetail'>;
@@ -30,6 +31,7 @@ interface UnitWithTenants extends Unit {
 
 export default function BuildingDetailScreen({ navigation, route }: Props) {
   const { buildingId } = route.params;
+  const guard = useWriteGuard();
   const [building, setBuilding] = useState<any>(null);
   const [units, setUnits] = useState<UnitWithTenants[]>([]);
   const [requestsCount, setRequestsCount] = useState<number>(0);
@@ -55,7 +57,8 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
-  const deleteUnit = async (id: string) => {
+  const deleteUnit = (id: string) => guard(() => confirmDeleteUnit(id));
+  const confirmDeleteUnit = async (id: string) => {
     Alert.alert('Delete Unit?', 'This will remove the unit and any resident data.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: async () => { await supabase.from('units').delete().eq('id', id); load(); } },
