@@ -86,7 +86,7 @@ export default function OTPScreen({ navigation, route }: Props) {
       });
       if (insertErr) {
         await supabase.auth.signOut();
-        setError('Could not set up your account. Please try again.');
+        showAlert('Login failed', 'Could not set up your account. Please try again.');
         return false;
       }
     }
@@ -126,7 +126,8 @@ export default function OTPScreen({ navigation, route }: Props) {
       const check = await checkAdminSession();
       if (!check.ok) {
         await supabase.auth.signOut();
-        setError(check.error);
+        // This screen is already unmounted (the session just opened the app), so use an alert.
+        showAlert('Login failed', check.error);
         return;
       }
       await finaliseEmailLogin(data.user.id, email!);

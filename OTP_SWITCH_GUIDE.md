@@ -22,7 +22,7 @@ open the email form (a "Back to mobile login" link returns).
 
 ## 1. Deploy (do these in order)
 
-Old app builds that use bypass / default-OTP login stop working once the migration runs, so release the new
+Old app builds that use bypass / default-OTP login stop working once the database script runs, so release the new
 build at the same time.
 
 ### 1.1 Edge functions + secrets
@@ -47,22 +47,19 @@ supabase functions deploy verify-phone
 
 Never commit these values. This repo is public.
 
-### 1.2 Database migration
+### 1.2 Database: one file, run it any time
 
-Run [`supabase/migrations/secure_login.sql`](supabase/migrations/secure_login.sql) once in
-**Dashboard → SQL Editor**. It:
+Run [`supabase_schema.sql`](supabase_schema.sql) in **Dashboard → SQL Editor** (paste the whole file, Run). It is
+the only SQL file. Every statement is safe to repeat, so run it again whenever the file changes; nothing is lost and
+nobody is logged out by a repeat run. Among everything else it:
 
 - deletes `default_otp`, `use_supabase_otp`, `use_sms_gateway` and `service_role_key` from `app_settings`
-- makes only `login_mode` and `subscription_model` readable without logging in
-- adds a trigger so a client cannot change their own `role`, `is_active`, validity or subscription
-- creates the `otp_attempts` table used for rate limiting
-- **scrambles every existing password** (the old ones followed a public formula)
+- makes only `login_mode`, `subscription_model` and `require_phone_verification` readable without logging in
+- adds a trigger so a client cannot change their own `role`, `is_active`, validity, `phone_number` or subscription
+- creates `admin_session` (the one active admin session) and `otp_attempts` (rate limiting)
+- gives a random password to any account that still has one of the old formula passwords (the formula is public)
 
 Existing logged-in users stay logged in until their session expires, then sign in again with an OTP.
-
-Then run [`supabase/migrations/phone_verification.sql`](supabase/migrations/phone_verification.sql) the same way
-(after `secure_login.sql`). It makes `profiles.phone_number` writable only by the server and the admin, and adds
-the `require_phone_verification` setting (default off).
 
 ### 1.3 Supabase Auth settings (Dashboard → Authentication)
 
@@ -85,7 +82,7 @@ supabase functions delete reset-user-password
 
 ### 1.5 Rotate keys if you ever stored a service key in the database
 
-Run `select key from public.app_settings;` before the migration. If `service_role_key` was listed, rotate the
+Run `select key from public.app_settings;` before running the SQL. If `service_role_key` was listed, rotate the
 project's API keys (Project Settings → API) because the key was readable by anyone.
 
 ---
@@ -145,7 +142,7 @@ supabase secrets list              # names only
 | Email arrives with a link, no code | Email template is missing `{{ .Token }}` |
 | "Too many OTP requests" | Rate limit hit; wait 10 minutes |
 | SMS never arrives | DLT registration / template not approved |
-| New user lands on profile form every time | Profile insert blocked; check the migration ran |
+| New user lands on profile form every time | Profile insert blocked; check `supabase_schema.sql` was run |
 
 *RentEase — Property & Tenant Management*
 
@@ -153,7 +150,7 @@ supabase secrets list              # names only
 
 ## 6. Admin: email OTP, one active session
 
-1. Set `ADMIN_EMAIL`, deploy `admin-session` and run the migration (section 1).
+1. Set `ADMIN_EMAIL`, deploy `admin-session` and run `supabase_schema.sql` (section 1).
 2. Sign in with the admin email and the OTP from your mailbox, on any phone.
 3. Right after that, the `admin-session` function:
    - makes that session the one and only admin session, stored in `public.admin_session`;

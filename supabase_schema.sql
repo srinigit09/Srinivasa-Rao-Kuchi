@@ -1,11 +1,11 @@
 -- ============================================================
 -- RentEase — Complete Supabase PostgreSQL Schema
 -- Run this in: Supabase Dashboard → SQL Editor → New Query → Run
--- ✅ Safe to re-run on existing databases — all statements are idempotent
+-- ✅ ONE file for everything. Safe to run again at any time — all statements are idempotent
 -- ✅ New install: creates all tables, policies, indexes, views, seed data
 -- ✅ Upgrade: adds missing columns / constraints via ALTER TABLE IF NOT EXISTS
--- Last updated: Added NoticePeriodTenants support; removed upi/bank from
---   Settings UI (columns kept in DB for backward compatibility)
+-- ✅ Includes the secure-login changes (admin session lock, locked-down app_settings and
+--    profile columns, OTP rate limits, old-password cleanup). See OTP_SWITCH_GUIDE.md.
 -- ============================================================
 
 -- ────────────────────────────────────────────────────────────
@@ -601,6 +601,13 @@ insert into public.app_settings (key, value) values
   ('require_phone_verification', 'false')   -- 'true' = every user must verify a mobile number after login
 on conflict (key) do nothing;
 
+-- Clean-up of the old insecure login (no-ops once done): the default OTP / SMS-gateway / key settings
+-- are gone, and the removed 'bypass' mode becomes 'email'.
+delete from public.app_settings
+ where key in ('default_otp', 'use_supabase_otp', 'use_sms_gateway', 'service_role_key');
+update public.app_settings set value = 'email', updated_at = now()
+ where key = 'login_mode' and value not in ('phone', 'email');
+
 -- ============================================================
 -- 12. INDEXES
 -- ============================================================
@@ -675,6 +682,29 @@ join public.units     u on u.id = t.unit_id
 join public.buildings b on b.id = u.building_id
 where t.is_active = true
   and t.expected_vacate_date >= current_date;
+
+-- ============================================================
+-- 14. SECURITY CLEAN-UP (safe to repeat)
+-- ============================================================
+-- The old login used passwords built from a public formula:
+--   phone accounts:  Ph#<phone>!RE2026      (login email  <phone>@rentease.app)
+--   email accounts:  Pass#<email letters/digits>!2026
+-- Anyone could compute them. Everyone now signs in with an OTP only, so any account that still has one
+-- of these passwords gets a random one. Accounts already fixed are left alone, so running this file
+-- again changes nothing and logs nobody out.
+create extension if not exists pgcrypto with schema extensions;
+
+update auth.users
+   set encrypted_password = extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf'))
+ where encrypted_password like '$2%'
+   and (
+        (email like '%@rentease.app'
+          and encrypted_password = extensions.crypt('Ph#' || split_part(email, '@', 1) || '!RE2026', encrypted_password))
+     or encrypted_password = extensions.crypt('Pass#' || regexp_replace(coalesce(email, ''), '[^a-zA-Z0-9]', '', 'g') || '!2026', encrypted_password)
+   );
+
+-- Replaced by admin_session (the admin is tied to one active session, not one phone).
+drop table if exists public.admin_device;
 
 -- ────────────────────────────────────────────────────────────
 -- Reload PostgREST schema cache
