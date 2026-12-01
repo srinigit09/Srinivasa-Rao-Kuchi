@@ -10,7 +10,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../constants';
 import { Tenant, Payment } from '../../types';
-import { formatCurrency, formatDate, formatMonth, openWhatsApp, buildReminderMessage } from '../../utils';
+import { formatCurrency, formatDate, formatMonth, formatMoveIn, formatUnitBed, bedLabel, openWhatsApp, buildReminderMessage } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 import Card from '../../components/common/Card';
@@ -29,7 +29,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
 
   const load = useCallback(async () => {
     const [{ data: t }, { data: p }] = await Promise.all([
-      supabase.from('tenants').select(`*, units(unit_number, rent_per_bed, monthly_maintenance, buildings(name, id, building_type, monthly_maintenance_charge))`).eq('id', tenantId).single(),
+      supabase.from('tenants').select(`*, units(unit_number, bed_labels, rent_per_bed, monthly_maintenance, buildings(name, id, building_type, monthly_maintenance_charge))`).eq('id', tenantId).single(),
       supabase.from('payments').select('*').eq('tenant_id', tenantId).order('payment_month', { ascending: false }),
     ]);
     if (t) {
@@ -40,6 +40,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
         building_id: (t as any).units?.buildings?.id,
         building_type: (t as any).units?.buildings?.building_type ?? 'residential',
         rent_per_bed: (t as any).units?.rent_per_bed,
+        bed_labels: (t as any).units?.bed_labels,
       });
     }
     setPayments((p ?? []) as Payment[]);
@@ -69,10 +70,6 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
     openWhatsApp(tenant.phone, msg);
   };
 
-  const moveOut = () => {
-    navigation.navigate('MoveOut', { tenantId });
-  };
-
   if (!tenant) return <View style={styles.loading}><Text>Loading...</Text></View>;
 
   const effectiveRent = tenant.rent_override ?? tenant.rent_per_bed ?? 0;
@@ -99,9 +96,9 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
             </View>
           </View>
           <Text style={styles.tenantMeta}>📞 {tenant.phone}</Text>
-          <Text style={styles.tenantMeta}>📍 {tenant.building_name} · Unit {tenant.unit_number}</Text>
+          <Text style={styles.tenantMeta}>📍 {tenant.building_name} · Unit {formatUnitBed(tenant.unit_number, tenant.bed_number, tenant.building_type, (tenant as any).bed_labels)}</Text>
           <Text style={styles.tenantMeta}>
-            📅 Active since {formatDate(tenant.move_in_date)}
+            📅 {formatMoveIn(tenant.move_in_date)}
             {tenant.stay_type && !isOwner ? ` · ${tenant.stay_type.toUpperCase()} STAY` : ''}
           </Text>
           {tenant.expected_vacate_date && (
@@ -139,10 +136,23 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
         <ActionBtn
           icon="exit-outline"
           label="Move Out"
-          onPress={moveOut}
+          onPress={() => navigation.navigate('MoveOut', { tenantId })}
           color={COLORS.danger}
         />
       </View>
+
+      {/* Stay details */}
+      <Card title="Stay Details">
+        <Row label="Property" value={tenant.building_name ?? '—'} />
+        <Row label="Unit / Room" value={tenant.unit_number ?? '—'} />
+        {tenant.building_type === 'pg' && (
+          <Row label="Bed Number" value={tenant.bed_number ? `Bed ${bedLabel((tenant as any).bed_labels, tenant.bed_number)}` : 'Not assigned'} />
+        )}
+        <Row label="Resident Type" value={isOwner ? 'Owner' : isGuest ? 'Guest' : 'Tenant'} />
+        <Row label="Move-in" value={formatMoveIn(tenant.move_in_date)} />
+        {tenant.expected_vacate_date && <Row label="Vacating On" value={formatDate(tenant.expected_vacate_date)} />}
+        <Row label="Phone" value={tenant.phone || '—'} />
+      </Card>
 
       {/* Dues / Rent & Deposit */}
       <Card title={isOwner ? 'Maintenance & Society Dues' : isGuest ? 'Guest Tariff & Deposit' : 'Rent & Deposit Details'}>
@@ -161,10 +171,13 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
 
       {/* Resident Details */}
       <Card title="Personal Details & Verification">
-        {tenant.email && <Row label="Email" value={tenant.email} />}
-        {tenant.id_type && <Row label={tenant.id_type} value={tenant.id_number ?? '—'} />}
-        {tenant.emergency_name && <Row label="Emergency Contact" value={`${tenant.emergency_name} (${tenant.emergency_phone ?? ''})`} />}
-        {tenant.notes && <Row label="Notes" value={tenant.notes} />}
+        <Row label="Email" value={tenant.email || '—'} />
+        <Row label={tenant.id_type || 'ID Proof'} value={tenant.id_number || '—'} />
+        <Row
+          label="Emergency Contact"
+          value={tenant.emergency_name ? `${tenant.emergency_name}${tenant.emergency_phone ? ` (${tenant.emergency_phone})` : ''}` : '—'}
+        />
+        <Row label="Notes" value={tenant.notes || '—'} />
       </Card>
 
       {/* Recent Payments */}

@@ -57,6 +57,21 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
 
   const isPG = buildingType === 'pg';
   const isCommercial = buildingType === 'commercial';
+  const maxBeds = PG_UNIT_TYPES.length;   // Single .. 5-Sharing
+
+  // "Sharing type" and "Total beds" always describe the same thing: 1 = Single, N = N-Sharing.
+  const sharingTypeForBeds = (n: number): string => (n <= 1 ? 'Single' : `${n}-Sharing`);
+  const bedsForSharingType = (type: string): number => (type === 'Single' ? 1 : parseInt(type, 10) || 1);
+
+  // Typing a bed count updates the sharing type; anything above the largest room type is capped.
+  const onBedsChange = (text: string) => {
+    const digits = text.replace(/\D/g, '');
+    if (digits === '') { setTotalBeds(''); return; }
+    const n = Math.min(parseInt(digits, 10), maxBeds);
+    if (n < 1) { setTotalBeds(''); return; }
+    setTotalBeds(String(n));
+    setUnitType(sharingTypeForBeds(n));
+  };
   const typeOptions = isPG
     ? [...PG_UNIT_TYPES]
     : isCommercial
@@ -67,6 +82,10 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
     const e: Record<string, string> = {};
     if (!unitNumber.trim()) e.unitNumber = isCommercial ? 'Shop / Office / Unit number is required' : 'Unit number is required';
     if (!unitType) e.unitType = 'Please select a unit type';
+    if (isPG) {
+      const beds = parseInt(totalBeds, 10);
+      if (!beds || beds < 1 || beds > maxBeds) e.totalBeds = `Enter a number of beds from 1 to ${maxBeds}`;
+    }
     if (!rentPerBed || isNaN(Number(rentPerBed))) e.rentPerBed = 'Enter valid monthly rent amount';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -165,24 +184,20 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
           value={unitType}
           onChange={(val) => {
             setUnitType(val);
-            if (isPG) {
-              if (val === 'Single') setTotalBeds('1');
-              else if (val === '2-Sharing') setTotalBeds('2');
-              else if (val === '3-Sharing') setTotalBeds('3');
-              else if (val === '4-Sharing') setTotalBeds('4');
-              else if (val === '5-Sharing') setTotalBeds('5');
-            }
+            if (isPG) setTotalBeds(String(bedsForSharingType(val)));
           }}
           error={errors.unitType}
         />
 
         {isPG && (
           <FormField
-            label="Total Beds in this Room"
+            label={`Total Beds in this Room (1 to ${maxBeds})`}
             placeholder="e.g. 2"
             keyboardType="number-pad"
+            maxLength={1}
             value={totalBeds}
-            onChangeText={setTotalBeds}
+            onChangeText={onBedsChange}
+            error={errors.totalBeds}
           />
         )}
 

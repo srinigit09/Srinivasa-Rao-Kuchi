@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, StatusBar } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../../constants';
+import HomeButton from './HomeButton';
 
 interface Props {
   title: string;
@@ -26,6 +27,8 @@ export default function BlueBannerHeader({ title, subtitle, onBack }: Props) {
             <Text style={styles.title}>{title}</Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
+          {/* Sub-screens (the ones with a back arrow) get a shortcut to Home. */}
+          {onBack ? <HomeButton /> : null}
         </View>
       </View>
     </>

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types';
+import { isBiometricEnabled, readLocked, writeLocked } from '../lib/appLock';
 
 // Global switches the admin controls (app_settings). Read after login and on every refreshProfile().
 export interface AppSettings {
@@ -17,13 +18,16 @@ interface AuthContextType {
   profile: Profile | null;
   settings: AppSettings;
   loading: boolean;        // true while session + profile are being loaded
-  signOut: () => Promise<void>;
+  locked: boolean;         // logged out with fingerprint login on: session kept, login screen shown
+  signOut: () => Promise<void>;       // locks when fingerprint login is on, otherwise signs out
+  fullSignOut: () => Promise<void>;   // always ends the session
+  unlock: () => void;                 // after a fingerprint or OTP login succeeded
   refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
-  session: null, user: null, profile: null, settings: DEFAULT_SETTINGS, loading: true,
-  signOut: async () => {}, refreshProfile: async () => {},
+  session: null, user: null, profile: null, settings: DEFAULT_SETTINGS, loading: true, locked: false,
+  signOut: async () => {}, fullSignOut: async () => {}, unlock: () => {}, refreshProfile: async () => {},
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -32,6 +36,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   // loading stays true until BOTH session check AND profile fetch are done
   const [loading,  setLoading]  = useState(true);
+  const [locked,   setLocked]   = useState(false);
 
   const fetchProfile = async (userId: string) => {
     const [profileRes, settingsRes] = await Promise.all([
@@ -54,6 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     // On mount: restore persisted session, then fetch profile, then stop loading
     supabase.auth.getSession().then(async ({ data: { session } }) => {
+      setLocked(session ? await readLocked() : false);
       setSession(session);
       if (session?.user) await fetchProfile(session.user.id);
       setLoading(false);
@@ -70,9 +76,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => listener.subscription.unsubscribe();
   }, []);
 
-  const signOut = async () => {
+  const fullSignOut = async () => {
+    await writeLocked(false);
+    setLocked(false);
     await supabase.auth.signOut();
     setProfile(null);
+  };
+
+  // With fingerprint login on, a real sign-out would revoke the session and leave nothing for the
+  // fingerprint to unlock - so logging out only locks the app.
+  const signOut = async () => {
+    if (await isBiometricEnabled()) {
+      await writeLocked(true);
+      setLocked(true);
+      return;
+    }
+    await fullSignOut();
+  };
+
+  const unlock = () => {
+    writeLocked(false);
+    setLocked(false);
   };
 
   const refreshProfile = async () => {
@@ -86,7 +110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, locked, signOut, fullSignOut, unlock, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

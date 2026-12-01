@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -11,6 +11,7 @@ import FormField from '../../components/common/FormField';
 import SelectField from '../../components/common/SelectField';
 import DatePickerField from '../../components/common/DatePickerField';
 import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES } from '../../constants';
+import { showAlert } from '../../utils';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'EditTenant'>;
@@ -68,11 +69,11 @@ export default function EditTenantScreen({ navigation, route }: Props) {
 
   const save = async () => {
     if (!fullName.trim()) {
-      Alert.alert('Required', 'Please enter the resident name.');
+      showAlert('Required', 'Please enter the resident name.');
       return;
     }
     if (!phone.trim()) {
-      Alert.alert('Required', 'Please enter the phone number.');
+      showAlert('Required', 'Please enter the phone number.');
       return;
     }
     setSaving(true);
@@ -93,7 +94,7 @@ export default function EditTenantScreen({ navigation, route }: Props) {
     }).eq('id', tenantId);
     setSaving(false);
     if (error) {
-      Alert.alert('Error', error.message);
+      showAlert('Error', error.message);
       return;
     }
     navigation.goBack();

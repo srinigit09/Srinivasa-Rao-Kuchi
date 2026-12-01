@@ -40,7 +40,7 @@ export default function OTPScreen({ navigation, route }: Props) {
   const { phone, email } = route.params;
   const isPhoneFlow = !!phone;
   const insets = useSafeAreaInsets();
-  const { refreshProfile } = useAuth();
+  const { refreshProfile, unlock } = useAuth();
 
   const target = isPhoneFlow
     ? `+91 ${phone!.slice(0, 5)} ${phone!.slice(5)}`
@@ -110,7 +110,8 @@ export default function OTPScreen({ navigation, route }: Props) {
         });
         if (sessionErr) { setError('Login failed. Please try again.'); return; }
         await refreshProfile();
-        // RootNavigator detects the session and opens the app.
+        // Leaves the fingerprint "locked" state if there was one; RootNavigator then opens the app.
+        unlock();
         return;
       }
 
@@ -126,7 +127,7 @@ export default function OTPScreen({ navigation, route }: Props) {
         showAlert('Login failed', check.error);
         return;
       }
-      await finaliseEmailLogin(data.user.id, email!);
+      if (await finaliseEmailLogin(data.user.id, email!)) unlock();
     } catch (e: any) {
       setError('Verification failed. Please try again.');
     } finally {

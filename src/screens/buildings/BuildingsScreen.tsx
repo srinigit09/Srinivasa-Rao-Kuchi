@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -12,6 +12,11 @@ import { Building, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { showAlert } from '../../utils';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteBuildings } from '../../lib/bulkDelete';
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
 
@@ -29,6 +34,9 @@ export default function BuildingsScreen({ navigation }: Props) {
   const guard = useWriteGuard();
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
+
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -65,16 +73,42 @@ export default function BuildingsScreen({ navigation }: Props) {
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Leaving the tab ends selection mode
+  useCloseOnBlur(() => multi.clear());
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+
+  const confirmDeleteSelected = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} propert${ids.length > 1 ? 'ies' : 'y'}?`,
+      'All units, residents and payment records of the selected properties are deleted too. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteBuildings(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load();
+          },
+        },
+      ],
+    );
+  };
 
   const deleteBuilding = (id: string) => guard(() => confirmDeleteBuilding(id));
   const confirmDeleteBuilding = async (id: string) => {
-    Alert.alert('Delete Property', 'This will also delete all units and occupant data. Are you sure?', [
+    showAlert('Delete Property', 'This will also delete all units and occupant data. Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
         onPress: async () => {
-          await supabase.from('buildings').delete().eq('id', id);
+          const err = await deleteBuildings([id]);
+          if (err) { showAlert('Error', err); return; }
           load();
         },
       },
@@ -96,15 +130,24 @@ export default function BuildingsScreen({ navigation }: Props) {
         data={buildings}
         keyExtractor={b => b.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
-          <TouchableOpacity
-            style={styles.addBtn}
-            onPress={() => navigation.navigate('AddEditBuilding', {})}
-          >
-            <Ionicons name="add-circle" size={22} color={COLORS.primary} />
-            <Text style={styles.addText}>Add New Property / Society</Text>
-          </TouchableOpacity>
+          <View>
+            <TouchableOpacity
+              style={styles.addBtn}
+              onPress={() => navigation.navigate('AddEditBuilding', {})}
+            >
+              <Ionicons name="add-circle" size={22} color={COLORS.primary} />
+              <Text style={styles.addText}>Add New Property / Society</Text>
+            </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={buildings.length}
+              onSelectAll={() => multi.selectAll(buildings.map(b => b.id))}
+              onClear={multi.clear}
+            />
+          </View>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -115,17 +158,17 @@ export default function BuildingsScreen({ navigation }: Props) {
         }
         renderItem={({ item }) => {
           const meta = getPropertyMeta(item.building_type);
+          const isSelected = multi.selected.has(item.id);
           return (
             <TouchableOpacity
-              style={styles.card}
+              style={[styles.card, isSelected && styles.cardSelected]}
               onPress={() => navigation.navigate('BuildingDetail', { buildingId: item.id })}
             >
               <View style={styles.cardHeader}>
                 <View style={styles.cardLeft}>
-                  <View style={styles.titleRow}>
-                    <Text style={styles.cardName}>{item.name}</Text>
-                    <Tag label={meta.badge} color={COLORS.primary} />
-                  </View>
+                  {/* Name on its own full-width line, badge underneath, so the name is never squeezed out */}
+                  <Text style={styles.cardName}>{item.name}</Text>
+                  <View style={styles.badgeRow}><Tag label={meta.badge} color={COLORS.primary} /></View>
                   {item.society_name ? (
                     <Text style={styles.societyName}>🏛️ {item.society_name}</Text>
                   ) : null}
@@ -158,12 +201,17 @@ export default function BuildingsScreen({ navigation }: Props) {
                   <TouchableOpacity onPress={() => deleteBuilding(item.id)} style={styles.iconBtn}>
                     <Ionicons name="trash-outline" size={18} color={COLORS.danger} />
                   </TouchableOpacity>
+                  <View style={styles.checkWrap}>
+                    <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
+                  </View>
                 </View>
               </View>
             </TouchableOpacity>
           );
         }}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDeleteSelected)} busy={deleting} />
     </View>
   );
 }
@@ -199,10 +247,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  cardSelected: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between' },
+  checkWrap: { marginLeft: 6, paddingTop: 8, paddingHorizontal: 4 },
   cardLeft: { flex: 1, marginRight: 8 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
-  cardName: { fontSize: 16, fontWeight: '700', color: COLORS.text },
+  badgeRow: { flexDirection: 'row', marginBottom: 6 },
+  cardName: { fontSize: 16, fontWeight: '700', color: COLORS.text, marginBottom: 4 },
   societyName: { fontSize: 13, fontWeight: '500', color: COLORS.secondary, marginBottom: 4 },
   cardAddress: { fontSize: 12, color: COLORS.muted, marginBottom: 8 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },

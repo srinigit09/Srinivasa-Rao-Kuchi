@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Alert, TouchableOpacity, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -10,8 +10,8 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
-import { COLORS } from '../../constants';
-import { formatCurrency } from '../../utils';
+import { COLORS, RESIDENT_TYPES } from '../../constants';
+import { formatCurrency, formatDate, showAlert } from '../../utils';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'AddTenantStep3'>;
@@ -36,7 +36,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
   // Prevent double-submit: true while the insert is in-flight
   const submitting = useRef(false);
 
-  // Cancel button in header — exits the whole Add Tenant flow back to Tenants tab
+  // Cancel button in header — exits the whole Add Resident flow back to the Tabs
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
@@ -64,9 +64,11 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
     setNotes('');
   };
 
+  const effectiveRent = rentOverride ? parseFloat(rentOverride) || 0 : unitRent;
+
   const save = async () => {
     if (submitting.current) return;   // block duplicate taps
-    if (!moveInDate) { Alert.alert('Required', 'Please enter move-in date.'); return; }
+    if (!moveInDate) { showAlert('Required', 'Please enter move-in date.'); return; }
 
     if (emergencyPhone.trim()) {
       const cleanEmerg = emergencyPhone.replace(/\D/g, '');
@@ -80,40 +82,56 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
     submitting.current = true;  // stays true until navigation — prevents any re-tap
     setLoading(true);
 
-    // Server-side capacity guard — re-check just before insert to prevent race conditions
+    // Server-side capacity guard — re-check just before insert to prevent race conditions.
+    // Only a PG room can hold several residents (one per bed); every other unit holds exactly one.
     const { data: unitData } = await supabase
       .from('units')
-      .select('total_beds, building_id, buildings(building_type)')
+      .select('unit_number, total_beds, building_id, buildings(name, building_type)')
       .eq('id', unitId)
       .single();
     const buildingTypeCheck = (unitData as any)?.buildings?.building_type ?? buildingType;
+    const isPGUnit = buildingTypeCheck === 'pg';
     const { count: activeTenantCount } = await supabase
       .from('tenants')
       .select('id', { count: 'exact', head: true })
       .eq('unit_id', unitId)
       .eq('is_active', true);
     const totalBeds = unitData?.total_beds ?? 1;
-    const isFull = buildingTypeCheck === 'residential'
-      ? (activeTenantCount ?? 0) > 0
-      : (activeTenantCount ?? 0) >= totalBeds;
+    const td = tenantData as any;
+    const bedNumber: number | null = isPGUnit && td.bedNumber ? Number(td.bedNumber) : null;
+    // The chosen bed may have been taken by someone else since the Add Resident page was opened
+    let bedTaken = false;
+    if (bedNumber) {
+      const { count } = await supabase
+        .from('tenants')
+        .select('id', { count: 'exact', head: true })
+        .eq('unit_id', unitId)
+        .eq('bed_number', bedNumber)
+        .eq('is_active', true);
+      bedTaken = (count ?? 0) > 0;
+    }
+    const isFull = bedTaken || (isPGUnit
+      ? (activeTenantCount ?? 0) >= totalBeds
+      : (activeTenantCount ?? 0) > 0);
 
     if (isFull) {
       setLoading(false);
       submitting.current = false;
-      Alert.alert(
+      showAlert(
         'Unit No Longer Available',
-        buildingTypeCheck === 'residential'
-          ? 'This unit was assigned to another tenant. Please go back and select a different unit.'
-          : 'All beds in this room are now taken. Please go back and select a different unit.',
-        [{ text: 'Go Back', onPress: () => navigation.navigate('AddTenantStep1') }],
+        isPGUnit
+          ? 'This bed is no longer free. Please go back and select a different bed or room.'
+          : 'This unit already has a resident. Please go back and select a different unit.',
+        [{ text: 'Go Back', onPress: () => navigation.goBack() }],
       );
       return;
     }
 
-    const td = tenantData as any;
     const { error } = await supabase.from('tenants').insert({
       owner_id: user!.id,
       unit_id: unitId,
+      // only sent for PG beds, so non-PG adds keep working before the bed_number column exists
+      ...(bedNumber ? { bed_number: bedNumber } : {}),
       full_name: td.fullName,
       phone: td.phone,
       email: td.email || null,
@@ -132,7 +150,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
     if (!error) {
       // Recheck capacity after insert: only mark is_vacant: false when all beds / capacity is full
       const newActiveCount = (activeTenantCount ?? 0) + 1;
-      const isNowFull = buildingTypeCheck === 'pg'
+      const isNowFull = isPGUnit
         ? newActiveCount >= totalBeds
         : true;
       if (isNowFull) {
@@ -144,28 +162,37 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
 
     if (error) {
       submitting.current = false;  // only reset on error so user can retry
-      Alert.alert('Error', error.message);
+      showAlert('Error', error.message);
       return;
     }
 
     resetForm();
 
-    // Go back to the building's unit list so the user can add tenants to other units
-    const tenantName = (tenantData as any).fullName;
-    Alert.alert(
-      '✅ Tenant Added',
-      `${tenantName} has been added successfully.`,
-      [{
-        text: 'Back to Units',
-        onPress: () => navigation.reset({
-          index: 1,
-          routes: [{ name: 'Tabs' }, { name: 'BuildingDetail', params: { buildingId } }],
-        }),
-      }],
-    );
+    // Success popup with the resident's details; OK returns to the Add Resident page
+    const typeLabel = RESIDENT_TYPES.find(r => r.id === (td.residentType || 'tenant'))?.label ?? 'Tenant';
+    const unitLabel = (unitData as any)?.unit_number ?? '';
+    const buildingName = (unitData as any)?.buildings?.name ?? '';
+    const details = [
+      `Name: ${td.fullName}`,
+      `Type: ${typeLabel}`,
+      `Mobile: ${td.phone}`,
+      `Unit: ${unitLabel}${buildingName ? ` — ${buildingName}` : ''}`,
+      ...(bedNumber ? [`Bed: ${bedNumber}`] : []),
+      `Rent: ${formatCurrency(effectiveRent)}${isPG ? ' / bed' : ' / month'}`,
+      `Deposit: ${formatCurrency(deposit ? parseFloat(deposit) || 0 : 0)}`,
+      `Move-in: ${formatDate(moveInDate)}`,
+    ].join('\n');
+    // OK goes back to the Add Resident page with the same room still selected (it is reloaded, so a
+    // bed that was just taken shows as taken, and a room that is now full is dropped from the list)
+    showAlert('Tenant Added Successfully', details, [{
+      text: 'OK',
+      onPress: () => navigation.popTo('AddNewTenant', {
+        preselectedBuildingId: buildingId,
+        preselectedUnitId: unitId,
+        saved: Date.now(),
+      }),
+    }]);
   };
-
-  const effectiveRent = rentOverride ? parseFloat(rentOverride) || 0 : unitRent;
 
   return (
     <KeyboardAvoidingView
@@ -230,7 +257,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
         />
 
         <Button
-          title="✅ Add Tenant"
+          title="✅ Add Resident"
           onPress={save}
           loading={loading}
           style={{ marginTop: 16 }}

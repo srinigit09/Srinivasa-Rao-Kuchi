@@ -9,13 +9,19 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS } from '../../constants';
-import { formatCurrency } from '../../utils';
+import { formatCurrency, showAlert, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { deleteUnits } from '../../lib/bulkDelete';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'AllUnits'>;
 
-interface ActiveTenant { id: string; full_name: string; }
+interface ActiveTenant { id: string; full_name: string; bed_number?: number | null; }
 
 interface UnitRow {
   id: string;
@@ -24,6 +30,7 @@ interface UnitRow {
   is_vacant: boolean;
   rent_per_bed: number;
   total_beds: number;
+  bed_labels: (string | null)[];
   building_type: 'residential' | 'pg';
   building_id: string;
   building_name: string;
@@ -53,6 +60,9 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [vacantSheet, setVacantSheet] = useState<UnitRow | null>(null);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
+  const guard = useWriteGuard();
 
   const load = useCallback(async (silent = false) => {
     if (!user) return;
@@ -88,9 +98,9 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
     const { data } = await supabase
       .from('units')
       .select(`
-        id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds,
+        id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, bed_labels,
         buildings(id, name, building_type),
-        tenants(id, full_name, is_active)
+        tenants(id, full_name, is_active, bed_number)
       `)
       .eq('owner_id', user.id)
       .eq('building_id', effectiveBuildingId)
@@ -105,13 +115,14 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
         is_vacant: u.is_vacant,
         rent_per_bed: u.rent_per_bed,
         total_beds: u.total_beds,
+        bed_labels: u.bed_labels ?? [],
         building_type: u.buildings?.building_type ?? 'residential',
         building_id: u.buildings?.id ?? '',
         building_name: u.buildings?.name ?? '',
         active_count: activeTenants.length,
         tenant_id: activeTenants[0]?.id ?? null,
         tenant_name: activeTenants[0]?.full_name ?? null,
-        active_tenants: activeTenants.map((t: any) => ({ id: t.id, full_name: t.full_name })),
+        active_tenants: activeTenants.map((t: any) => ({ id: t.id, full_name: t.full_name, bed_number: t.bed_number })),
       };
     });
     setUnits(rows);
@@ -129,8 +140,32 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
       setSelectedBuildingId(contextBuildingId);
     }
     load();
-    return () => setDropdownOpen(false);
   }, [load]));
+  // Leaving the screen closes the dropdown and ends selection mode
+  useCloseOnBlur(() => { setDropdownOpen(false); multi.clear(); });
+
+  const confirmDelete = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} unit${ids.length > 1 ? 's' : ''}?`,
+      'Residents, payments and records of these units are deleted too. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteUnits(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load(true);
+          },
+        },
+      ],
+    );
+  };
 
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
@@ -157,6 +192,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
+      <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
         title="All Units"
         subtitle={bannerSubtitle}
@@ -164,11 +200,11 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
       />
 
       {/* Building selector — single box, expands in-place */}
-      <View style={styles.dropdownBox}>
-        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => setDropdownOpen(v => !v)} activeOpacity={0.8}>
+      <View style={[styles.dropdownBox, { zIndex: DROPDOWN_Z }]}>
+        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setDropdownOpen(v => !v); }} activeOpacity={0.8}>
           <Ionicons name="business-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+          <PropertyLabel name={dropdownLabel} type={selectedBuilding?.building_type} nameStyle={styles.dropdownLabel} />
+          <Ionicons name={dropdownArrow(dropdownOpen, buildings.length > 0)} size={16} color={COLORS.muted} />
         </TouchableOpacity>
         {dropdownOpen && (
           <View style={styles.dropdownList}>
@@ -179,9 +215,11 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                 onPress={() => { setSelectedBuildingId(b.id); setDropdownOpen(false); }}
               >
                 <Ionicons name={b.building_type === 'pg' ? 'bed-outline' : 'business-outline'} size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}>
-                  {b.name}
-                </Text>
+                <PropertyLabel
+                  name={b.name}
+                  type={b.building_type}
+                  nameStyle={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}
+                />
                 {selectedBuildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}
@@ -193,7 +231,8 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
         data={filtered}
         keyExtractor={u => u.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#fff" />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
           <View>
             <View style={styles.searchRow}>
@@ -226,6 +265,12 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                 {selectedBuildingId ? 'Add New Unit' : 'Select a property first'}
               </Text>
             </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={filtered.length}
+              onSelectAll={() => multi.selectAll(filtered.map(u => u.id))}
+              onClear={multi.clear}
+            />
           </View>
         }
         ListEmptyComponent={loading ? null : (
@@ -257,7 +302,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
 
           return (
             <TouchableOpacity
-              style={styles.card}
+              style={[styles.card, multi.selected.has(item.id) && styles.cardSelected]}
               onPress={handlePress}
             >
               <View style={{ flex: 1 }}>
@@ -266,7 +311,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                 <Text style={styles.rent}>{rentLabel}</Text>
                 {bedsLabel && <Text style={styles.beds}>{bedsLabel}</Text>}
                 {isPG && item.active_tenants.map(t => (
-                  <Text key={t.id} style={styles.tenantName}>👤 {t.full_name}</Text>
+                  <Text key={t.id} style={styles.tenantName}>👤 {t.full_name}{t.bed_number ? ` · Bed ${bedLabel(item.bed_labels, t.bed_number)}` : ''}</Text>
                 ))}
                 {!isPG && !isVacant && item.tenant_name && (
                   <Text style={styles.tenantName}>👤 {item.tenant_name}</Text>
@@ -286,11 +331,14 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                       : (isPG ? `${item.active_count}/${item.total_beds} beds` : 'Occupied')}
                   </Text>
                 </View>
+                <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
               </View>
             </TouchableOpacity>
           );
         }}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDelete)} busy={deleting} />
 
       {/* ── Vacant Unit Detail Sheet ── */}
       <Modal
@@ -334,7 +382,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                             onPress={() => { setVacantSheet(null); navigation.navigate('TenantProfile', { tenantId: t.id }); }}
                           >
                             <Ionicons name="person-circle-outline" size={18} color={COLORS.primary} />
-                            <Text style={styles.sheetTenantName}>{t.full_name}</Text>
+                            <Text style={styles.sheetTenantName}>{t.full_name}{t.bed_number ? ` · Bed ${bedLabel(vacantSheet.bed_labels, t.bed_number)}` : ''}</Text>
                             <Ionicons name="chevron-forward" size={14} color={COLORS.muted} />
                           </TouchableOpacity>
                         ))}
@@ -364,16 +412,15 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                     style={styles.sheetAddBtn}
                     onPress={() => {
                       setVacantSheet(null);
-                      navigation.navigate('AddTenantStep2', {
-                        buildingId: vacantSheet.building_id,
-                        unitId: vacantSheet.id,
-                        buildingType: vacantSheet.building_type,
+                      navigation.navigate('AddNewTenant', {
+                        preselectedBuildingId: vacantSheet.building_id,
+                        preselectedUnitId: vacantSheet.id,
                       });
                     }}
                   >
                     <Ionicons name="person-add-outline" size={20} color="#fff" />
                     <Text style={styles.sheetAddText}>
-                      {vacantSheet.building_type === 'pg' ? 'Add Bed Tenant' : 'Add Tenant'}
+                      {vacantSheet.building_type === 'pg' ? 'Add Bed Resident' : 'Add Resident'}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -416,9 +463,10 @@ const styles = StyleSheet.create({
   addText: { color: COLORS.primary, fontWeight: '700', fontSize: 15 },
   card: {
     backgroundColor: COLORS.white, borderRadius: 12, padding: 14,
-    flexDirection: 'row', alignItems: 'flex-start',
+    flexDirection: 'row', alignItems: 'flex-start', gap: 12,
     shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
   },
+  cardSelected: { backgroundColor: COLORS.primaryLight },
   unitNum: { fontSize: 16, fontWeight: '700', color: COLORS.text },
   unitType: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
   rent: { fontSize: 13, color: COLORS.primary, fontWeight: '600', marginTop: 4 },

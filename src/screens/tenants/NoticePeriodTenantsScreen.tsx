@@ -9,9 +9,12 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS } from '../../constants';
-import { formatDate } from '../../utils';
+import { formatDate, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+
 
 type Props = NativeStackScreenProps<AppStackParamList, 'NoticePeriodTenants'>;
 
@@ -29,6 +32,7 @@ interface NoticeRow {
 interface BuildingSummary {
   id: string;
   name: string;
+  building_type?: string;
 }
 
 export default function NoticePeriodTenantsScreen({ navigation, route }: Props) {
@@ -51,11 +55,11 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
 
     const { data: bldData } = await supabase
       .from('buildings')
-      .select('id, name')
+      .select('id, name, building_type')
       .eq('owner_id', user.id)
       .order('name');
 
-    const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({ id: b.id, name: b.name }));
+    const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({ id: b.id, name: b.name, building_type: b.building_type }));
     setBuildings(blds);
 
     const effectiveBuildingId = selectedBuildingId || blds[0]?.id || '';
@@ -65,7 +69,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
 
     let query = supabase
       .from('tenants')
-      .select('id, full_name, phone, move_in_date, expected_vacate_date, units(unit_number, building_id, buildings(name))')
+      .select('id, full_name, phone, move_in_date, expected_vacate_date, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type))')
       .eq('owner_id', user.id)
       .eq('is_active', true)
       .gte('expected_vacate_date', today)
@@ -79,7 +83,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
       phone: t.phone,
       move_in_date: t.move_in_date,
       expected_vacate_date: t.expected_vacate_date,
-      unit_number: t.units?.unit_number ?? '—',
+      unit_number: formatUnitBed(t.units?.unit_number, t.bed_number, t.units?.buildings?.building_type, t.units?.bed_labels),
       building_name: t.units?.buildings?.name ?? '—',
       building_id: t.units?.building_id ?? '',
     }));
@@ -100,8 +104,8 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
       setSelectedBuildingId(contextBuildingId);
     }
     load();
-    return () => setDropdownOpen(false);
   }, [load]));
+  useCloseOnBlur(() => setDropdownOpen(false));
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
   const handleSearch = (q: string) => {
@@ -118,6 +122,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
 
   return (
     <View style={styles.container}>
+      <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
         title="Notice Period"
         subtitle={`${tenants.length} tenant${tenants.length !== 1 ? 's' : ''} under notice`}
@@ -125,11 +130,11 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
       />
 
       {/* Building selector — single box, expands in-place */}
-      <View style={styles.dropdownBox}>
-        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => setDropdownOpen(v => !v)} activeOpacity={0.8}>
+      <View style={[styles.dropdownBox, { zIndex: DROPDOWN_Z }]}>
+        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setDropdownOpen(v => !v); }} activeOpacity={0.8}>
           <Ionicons name="business-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.dropdownLabel} numberOfLines={1}>{selectedBuilding?.name ?? 'Select Property'}</Text>
-          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+          <PropertyLabel name={selectedBuilding?.name ?? 'Select Property'} type={selectedBuilding?.building_type} nameStyle={styles.dropdownLabel} />
+          <Ionicons name={dropdownArrow(dropdownOpen, buildings.length > 0)} size={16} color={COLORS.muted} />
         </TouchableOpacity>
         {dropdownOpen && (
           <View style={styles.dropdownList}>
@@ -140,7 +145,11 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
                 onPress={() => { setSelectedBuildingId(b.id); setDropdownOpen(false); }}
               >
                 <Ionicons name="business-outline" size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}>{b.name}</Text>
+                <PropertyLabel
+                  name={b.name}
+                  type={b.building_type}
+                  nameStyle={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}
+                />
                 {selectedBuildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}

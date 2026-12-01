@@ -11,13 +11,18 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Payment, BuildingType } from '../../types';
-import { formatCurrency, formatMonth } from '../../utils';
+import { formatCurrency, formatMonth, showAlert } from '../../utils';
+import { callAuthFunction } from '../../lib/authFunctions';
+import DatePickerField from '../../components/common/DatePickerField';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow } from '../../components/common/DropdownHelpers';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+
 import Card from '../../components/common/Card';
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
-type FilterKey = 'thisMonth' | 'lastQuarter' | '6months' | '1year' | 'custom';
+type FilterKey = 'thisMonth' | 'lastMonth' | 'lastQuarter' | '6months' | '1year' | 'custom';
 
 interface BuildingSummary {
   id: string;
@@ -37,8 +42,16 @@ interface MonthlySummary {
   pending_count: number;
 }
 
+const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
+
+const todayYMD = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'thisMonth',    label: 'This Month'    },
+  { key: 'lastMonth',    label: 'Last Month'    },
   { key: 'lastQuarter',  label: 'Last Quarter'  },
   { key: '6months',      label: '6 Months'      },
   { key: '1year',        label: '1 Year'        },
@@ -53,20 +66,35 @@ function getDateRange(filter: FilterKey, customFrom: string, customTo: string) {
 
   switch (filter) {
     case 'thisMonth':   return { from: ymd(now), to: ymd(now) };
+    case 'lastMonth': {
+      const prev = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+      return { from: prev, to: prev };
+    }
     case 'lastQuarter': return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 2, 1)), to: ymd(now) };
     case '6months':     return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 5, 1)), to: ymd(now) };
     case '1year':       return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 11, 1)), to: ymd(now) };
-    case 'custom':      return { from: customFrom || ymd(now), to: customTo || ymd(now) };
+    // Picked dates are full days; payments are stored per month, so use the month of each date.
+    case 'custom':      return {
+      from: customFrom ? customFrom.substring(0, 7) + '-01' : ymd(now),
+      to:   customTo   ? customTo.substring(0, 7)   + '-01' : ymd(now),
+    };
   }
 }
 
 export default function ReportsScreen({ navigation }: Props) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const insets = useSafeAreaInsets();
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('thisMonth');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [draftFrom, setDraftFrom] = useState('');
+  const [draftTo, setDraftTo] = useState('');
+  const [rangeError, setRangeError] = useState('');
+  const [showEmail, setShowEmail] = useState(false);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Buildings dropdown state
@@ -206,7 +234,8 @@ export default function ReportsScreen({ navigation }: Props) {
     setPendingCount(pend);
   }, [user, selectedFilter, customFrom, customTo, selectedBuildingId]);
 
-  useFocusEffect(useCallback(() => { loadData(); return () => setBuildingDropdown(false); }, [loadData]));
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+  useCloseOnBlur(() => { setBuildingDropdown(false); setShowEmail(false); setShowModal(false); });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -216,10 +245,22 @@ export default function ReportsScreen({ navigation }: Props) {
 
   const handleFilterSelect = (key: FilterKey) => {
     if (key === 'custom') {
+      setDraftFrom(customFrom || todayYMD());
+      setDraftTo(customTo || todayYMD());
+      setRangeError('');
       setShowModal(true);
     } else {
       setSelectedFilter(key);
     }
+  };
+
+  const applyCustomRange = () => {
+    if (!draftFrom || !draftTo) { setRangeError('Please pick both dates.'); return; }
+    if (draftFrom > draftTo) { setRangeError('"From" date must not be after "To" date.'); return; }
+    setCustomFrom(draftFrom);
+    setCustomTo(draftTo);
+    setSelectedFilter('custom');
+    setShowModal(false);
   };
 
   const collectionRate = totalDue > 0 ? Math.min(100, Math.round((totalCollected / totalDue) * 100)) : 0;
@@ -228,6 +269,48 @@ export default function ReportsScreen({ navigation }: Props) {
     ? 'All Properties / Societies'
     : (selectedBuilding?.name ?? 'Select Property');
 
+  const rangeLabel = selectedFilter === 'custom' && customFrom && customTo
+    ? `${customFrom} to ${customTo}`
+    : (FILTERS.find(f => f.key === selectedFilter)?.label ?? '');
+  const propertyLabel = selectedBuildingId === 'ALL' ? 'All Properties' : (selectedBuilding?.name ?? '');
+  const defaultEmail = (profile?.email || user?.email || '').trim();
+
+  const openEmail = () => {
+    setEmailTo(defaultEmail);
+    setEmailError('');
+    setShowEmail(true);
+  };
+
+  const sendReport = async () => {
+    const to = emailTo.trim();
+    if (!EMAIL_RE.test(to)) { setEmailError('Please enter a valid email address.'); return; }
+    setSending(true);
+    const { error } = await callAuthFunction('send-report', {
+      email: to,
+      title: 'RentEase Report',
+      rangeLabel,
+      propertyLabel,
+      summary: { collected: totalCollected, outstanding: totalOutstanding, rate: collectionRate },
+      months: monthlySummaries.map(s => ({
+        month: formatMonth(s.month),
+        collected: s.total_collected,
+        outstanding: s.total_outstanding,
+        paid: s.paid_count,
+        pending: s.partial_count + s.pending_count,
+      })),
+      transactions: recentPayments.map(p => ({
+        tenant: p.tenant_name,
+        where: `${p.building_name} · ${p.unit_number} · ${formatMonth(p.payment_month)}`,
+        amount: p.amount_paid + (p.advance_paid ?? 0),
+        status: p.status,
+      })),
+    });
+    setSending(false);
+    if (error) { setEmailError(error); return; }
+    setShowEmail(false);
+    showAlert('Report sent', `The report was emailed to ${to}.`);
+  };
+
   const getPropBadge = (type?: BuildingType) => {
     const p = PROPERTY_TYPES.find(x => x.id === type);
     return p ? p.badge : '🏢 Property';
@@ -235,18 +318,24 @@ export default function ReportsScreen({ navigation }: Props) {
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.primaryDark }}>
+      <DropdownBackdrop visible={buildingDropdown} onPress={() => setBuildingDropdown(false)} />
       {/* Blue Header */}
-      <View style={[styles.headerPanel, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.headerPanel, { paddingTop: insets.top + 8, zIndex: DROPDOWN_Z }]}>
         <View style={styles.appNameRow}>
           <Text style={styles.appName}>Reports & Analytics</Text>
         </View>
 
         {/* Property selector — single box, expands in-place */}
         <View style={styles.dropdownBox}>
-          <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => setBuildingDropdown(v => !v)} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setBuildingDropdown(v => !v); }} activeOpacity={0.8}>
             <Ionicons name="business" size={16} color="#fff" />
-            <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-            <Ionicons name={buildingDropdown ? 'chevron-up' : 'chevron-down'} size={16} color="rgba(255,255,255,0.8)" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
+              {selectedBuilding && (
+                <Text style={styles.dropdownListItemSub} numberOfLines={1}>{getPropBadge(selectedBuilding.building_type)}</Text>
+              )}
+            </View>
+            <Ionicons name={dropdownArrow(buildingDropdown, buildings.length > 0)} size={16} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
           {buildingDropdown && (
             <View style={styles.dropdownList}>
@@ -315,6 +404,12 @@ export default function ReportsScreen({ navigation }: Props) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
         contentContainerStyle={{ paddingBottom: 40 }}
       >
+        {/* Send to Email */}
+        <TouchableOpacity style={styles.emailBtn} onPress={openEmail} activeOpacity={0.8}>
+          <Ionicons name="mail-outline" size={18} color={COLORS.primary} />
+          <Text style={styles.emailBtnText}>Send to Email</Text>
+        </TouchableOpacity>
+
         {/* KPI Grid */}
         <View style={styles.grid}>
           <View style={[styles.kpiCard, { borderColor: COLORS.success }]}>
@@ -409,25 +504,13 @@ export default function ReportsScreen({ navigation }: Props) {
           <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setShowModal(false)} />
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Custom Date Range</Text>
-            <Text style={styles.modalHint}>Format: YYYY-MM-01 (e.g. 2025-01-01)</Text>
+            <Text style={styles.modalHint}>Payments are grouped by month, so the report covers every month between the two dates.</Text>
 
-            <Text style={styles.modalLabel}>From Month</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="2024-01-01"
-              value={customFrom}
-              onChangeText={setCustomFrom}
-            />
+            <DatePickerField label="From" value={draftFrom} onChange={setDraftFrom} />
+            <DatePickerField label="To" value={draftTo} onChange={setDraftTo} />
+            {rangeError ? <Text style={styles.errorText}>{rangeError}</Text> : null}
 
-            <Text style={styles.modalLabel}>To Month</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="2025-01-01"
-              value={customTo}
-              onChangeText={setCustomTo}
-            />
-
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
               <TouchableOpacity
                 style={[styles.modalBtn, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }]}
                 onPress={() => setShowModal(false)}
@@ -436,12 +519,56 @@ export default function ReportsScreen({ navigation }: Props) {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
-                onPress={() => {
-                  setSelectedFilter('custom');
-                  setShowModal(false);
-                }}
+                onPress={applyCustomRange}
               >
                 <Text style={{ fontWeight: '700', color: '#fff' }}>Apply</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Send to Email Modal */}
+      <Modal visible={showEmail} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowEmail(false)}>
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setShowEmail(false)} />
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>Send Report to Email</Text>
+            <Text style={styles.modalHint}>
+              {rangeLabel} · {propertyLabel}
+            </Text>
+
+            <Text style={styles.modalLabel}>Email address</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={emailTo}
+              onChangeText={t => { setEmailTo(t); setEmailError(''); }}
+              placeholder="you@example.com"
+              placeholderTextColor={COLORS.muted}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={254}
+            />
+            <Text style={styles.modalHint}>
+              {defaultEmail ? 'Filled from your profile. Tap the box to change it.' : 'No email on your profile. Enter one to send to.'}
+            </Text>
+            {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }]}
+                onPress={() => setShowEmail(false)}
+                disabled={sending}
+              >
+                <Text style={{ fontWeight: '600', color: COLORS.text }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: COLORS.primary }, sending && { opacity: 0.6 }]}
+                onPress={sendReport}
+                disabled={sending}
+              >
+                <Text style={{ fontWeight: '700', color: '#fff' }}>{sending ? 'Sending…' : 'Send'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -687,6 +814,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.text,
   },
+  errorText: { fontSize: 12, color: COLORS.danger, marginBottom: 8 },
+  emailBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: COLORS.white, borderRadius: 10, borderWidth: 1.5, borderColor: COLORS.primary,
+    paddingVertical: 11, marginBottom: 10,
+  },
+  emailBtnText: { fontSize: 14, fontWeight: '700', color: COLORS.primary },
   modalBtn: {
     flex: 1,
     paddingVertical: 10,

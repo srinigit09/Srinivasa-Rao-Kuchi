@@ -109,6 +109,7 @@ export interface Unit {
   unit_type: UnitType;
   floor_number?: string | null;
   total_beds: number;
+  bed_labels?: (string | null)[] | null;   // PG: owner-chosen bed names, index 0 = bed slot 1
   rent_per_bed: number;
   monthly_maintenance?: number | null;
   is_vacant: boolean;
@@ -138,6 +139,7 @@ export interface Tenant {
   deposit_returned: number;
   emergency_name: string | null;
   emergency_phone: string | null;
+  bed_number?: number | null;   // PG only
   resident_type?: ResidentType;
   stay_type?: StayType;
   notes: string | null;

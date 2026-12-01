@@ -13,6 +13,8 @@ import FormField from '../../components/common/FormField';
 import Card from '../../components/common/Card';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { formatDate, showAlert } from '../../utils';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+
 import { PlanName, planProfileFields } from '../../lib/plans';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -165,6 +167,18 @@ export default function AdminClientsScreen() {
   useFocusEffect(useCallback(() => {
     setSearch('');
   }, []));
+
+  // Leaving the screen drops anything typed but not saved: the edit modal, the subscription
+  // "apply to" fields, and the pricing inputs (reloaded from the saved prices).
+  useCloseOnBlur(() => {
+    setModalVisible(false);
+    setSelectedClient(null);
+    setApplyCustomDays('');
+    setApplyScope('all');
+    setClientQuery('');
+    setPickedClient(null);
+    fetchPlans();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -487,7 +501,7 @@ export default function AdminClientsScreen() {
         <Text style={[styles.otpSettingLabel, { marginTop: 16 }]}>Mobile number verification</Text>
         <Text style={styles.cardHint}>
           {verifiedCount} of {nonAdminClients.length} users have a verified mobile number.
-          Turn this on to ask every user (never you, the admin) to verify one by SMS. They see a popup once a day and can skip it up to 8 times; after that it can no longer be skipped. Until they verify, a "Verify your mobile number" link stays at the bottom of their dashboard. Wait until everyone is verified before switching Login Method to SMS OTP. Needs the verify-phone function and MSG91.
+          Turn this on to ask every user (never you, the admin) to verify one by SMS. They see a popup once a day and can skip it up to 8 times; after that it can no longer be skipped. Until they verify, a "Verify your mobile number" link stays at the bottom of their Home screen. Wait until everyone is verified before switching Login Method to SMS OTP. Needs the verify-phone function and MSG91.
         </Text>
         <View style={styles.planRow}>
           {([true, false] as const).map((on) => (

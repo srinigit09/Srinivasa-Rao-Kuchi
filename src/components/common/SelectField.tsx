@@ -9,11 +9,12 @@ interface Props {
   onChange: (val: string) => void;
   error?: string;
   required?: boolean;
+  compact?: boolean;   // tighter spacing around the field
 }
 
-export default function SelectField({ label, options, value, onChange, error, required }: Props) {
+export default function SelectField({ label, options, value, onChange, error, required, compact }: Props) {
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, compact && styles.containerCompact]}>
       <Text style={styles.label}>
         {label}
         {required && <Text style={styles.required}> *</Text>}
@@ -38,6 +39,7 @@ export default function SelectField({ label, options, value, onChange, error, re
 
 const styles = StyleSheet.create({
   container: { marginBottom: 16 },
+  containerCompact: { marginBottom: 10 },
   label: { fontSize: 13, color: COLORS.muted, marginBottom: 8, fontWeight: '500' },
   required: { color: COLORS.danger },
   scroll: { flexGrow: 0 },

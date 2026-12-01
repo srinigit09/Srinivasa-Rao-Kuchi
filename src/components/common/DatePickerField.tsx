@@ -13,6 +13,7 @@ interface Props {
   required?: boolean;
   minimumDate?: Date;
   maximumDate?: Date;
+  compact?: boolean;    // tighter spacing below the field
 }
 
 function parseDate(s: string): Date {
@@ -29,9 +30,40 @@ function formatYMD(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export default function DatePickerField({ label, value, onChange, required, minimumDate, maximumDate }: Props) {
+export default function DatePickerField({ label, value, onChange, required, minimumDate, maximumDate, compact }: Props) {
   const [show, setShow] = useState(false);
   const date = parseDate(value);
+  const wrapStyle = [styles.wrap, compact && styles.wrapCompact];
+
+  // Web: the native picker does not exist there, so use the browser's own date input.
+  if (Platform.OS === 'web') {
+    return (
+      <View style={wrapStyle}>
+        <Text style={styles.label}>
+          {label}{required ? <Text style={styles.required}> *</Text> : null}
+        </Text>
+        {React.createElement('input', {
+          type: 'date',
+          value: value || '',
+          min: minimumDate ? formatYMD(minimumDate) : undefined,
+          max: maximumDate ? formatYMD(maximumDate) : undefined,
+          onChange: (e: any) => onChange(e.target.value),
+          style: {
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: 13,
+            fontSize: 15,
+            fontWeight: 500,
+            fontFamily: 'inherit',
+            color: COLORS.text,
+            backgroundColor: COLORS.white,
+            border: `1.5px solid ${COLORS.border}`,
+            borderRadius: 10,
+          },
+        })}
+      </View>
+    );
+  }
 
   const displayValue = value
     ? date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -39,7 +71,7 @@ export default function DatePickerField({ label, value, onChange, required, mini
 
   if (Platform.OS === 'ios') {
     return (
-      <View style={styles.wrap}>
+      <View style={wrapStyle}>
         <Text style={styles.label}>
           {label}{required ? <Text style={styles.required}> *</Text> : null}
         </Text>
@@ -77,7 +109,7 @@ export default function DatePickerField({ label, value, onChange, required, mini
 
   // Android: inline picker (shows natively)
   return (
-    <View style={styles.wrap}>
+    <View style={wrapStyle}>
       <Text style={styles.label}>
         {label}{required ? <Text style={styles.required}> *</Text> : null}
       </Text>
@@ -105,6 +137,7 @@ export default function DatePickerField({ label, value, onChange, required, mini
 
 const styles = StyleSheet.create({
   wrap: { marginBottom: 16 },
+  wrapCompact: { marginBottom: 10 },
   label: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 6 },
   required: { color: COLORS.danger },
   trigger: {

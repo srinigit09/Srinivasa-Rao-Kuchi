@@ -6,11 +6,12 @@ interface Props extends TextInputProps {
   label: string;
   error?: string;
   required?: boolean;
+  compact?: boolean;   // tighter spacing below the field
 }
 
-export default function FormField({ label, error, required, style, ...rest }: Props) {
+export default function FormField({ label, error, required, compact, style, ...rest }: Props) {
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, compact && styles.containerCompact]}>
       <Text style={styles.label}>
         {label}
         {required && <Text style={styles.required}> *</Text>}
@@ -27,6 +28,7 @@ export default function FormField({ label, error, required, style, ...rest }: Pr
 
 const styles = StyleSheet.create({
   container: { marginBottom: 16 },
+  containerCompact: { marginBottom: 10 },
   label: { fontSize: 13, color: COLORS.muted, marginBottom: 6, fontWeight: '500' },
   required: { color: COLORS.danger },
   input: {

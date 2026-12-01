@@ -1,18 +1,22 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, RefreshControl,
-  TextInput, FlatList,
+  TextInput, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS } from '../../constants';
-import { formatCurrency } from '../../utils';
-import { BuildingType } from '../../types';
+import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES } from '../../constants';
+import { formatCurrency, bedLabel, showAlert } from '../../utils';
+import { BuildingType, ResidentType, StayType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import FormField from '../../components/common/FormField';
+import SelectField from '../../components/common/SelectField';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'AddNewTenant'>;
 
@@ -22,7 +26,9 @@ interface VacantUnit {
   unit_type: string;
   rent_per_bed: number;
   total_beds: number;
+  bed_labels: (string | null)[];   // PG: owner-chosen bed names (index 0 = bed slot 1)
   active_count: number;
+  taken_beds: number[];   // PG: bed numbers already occupied
   building_id: string;
   building_name: string;
   building_type: BuildingType;
@@ -37,26 +43,61 @@ interface BuildingSummary {
 export default function AddNewTenantScreen({ navigation, route }: Props) {
   const { user } = useAuth();
   const preselectedBuildingId = route.params?.preselectedBuildingId ?? '';
+  const preselectedUnitId = route.params?.preselectedUnitId ?? '';
+  const savedKey = route.params?.saved ?? 0;
 
-  // Track current user-chosen building separately from the route param
   const [allUnits, setAllUnits] = useState<VacantUnit[]>([]);
   const [units, setUnits] = useState<VacantUnit[]>([]);
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
   const [selectedBuildingId, setSelectedBuildingId] = useState<string>(preselectedBuildingId);
   const [buildingDropdownOpen, setBuildingDropdownOpen] = useState(false);
-  const [totalUnitsCount, setTotalUnitsCount] = useState<number>(0);
-  const [filtered, setFiltered] = useState<VacantUnit[]>([]);
+  // number of units (vacant or not) in each property, to tell "no units yet" from "all occupied"
+  const [unitCounts, setUnitCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<VacantUnit | null>(null);
-  const [search, setSearch] = useState('');
+  const [bedNumber, setBedNumber] = useState<number | null>(null);   // PG only: the bed slot (1, 2, 3…)
+  const [renamingBeds, setRenamingBeds] = useState(false);
+  const [draftLabels, setDraftLabels] = useState<string[]>([]);
+  const [savingLabels, setSavingLabels] = useState(false);
+  // text typed into the unit dropdown to filter it
+  const [query, setQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Resident details (what used to be the separate "step 2" page)
+  const [residentType, setResidentType] = useState<ResidentType>('tenant');
+  const [stayType, setStayType] = useState<StayType>('month');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [idType, setIdType] = useState('');
+  const [idNumber, setIdNumber] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const unitInputRef = useRef<TextInput>(null);
   // currentBuildingRef holds the building the user has chosen on THIS screen
-  // so re-focus (e.g. returning from AddTenantStep2) preserves the user's choice
+  // so re-focus (e.g. returning from the rent page) preserves the user's choice
   const currentBuildingRef = useRef<string>(preselectedBuildingId);
   // Track the last preselectedBuildingId we applied — only re-apply when it changes
   const appliedPreselectedRef = useRef<string>('');
+  // A unit passed in from another screen (e.g. "Add Resident" on a unit card), selected once loaded
+  const pendingUnitRef = useRef<string>('');
+  const appliedUnitRef = useRef<string>('');
+  // true while the user is on the rent page, so coming back with "Back" keeps what was typed
+  const keepDetailsRef = useRef(false);
+  const lastSavedRef = useRef(0);
+
+  const resetDetails = () => {
+    setBedNumber(null);
+    setResidentType('tenant');
+    setStayType('month');
+    setFullName('');
+    setPhone('');
+    setEmail('');
+    setIdType('');
+    setIdNumber('');
+    setErrors({});
+  };
 
   const load = useCallback(async (silent = false, forceBuildingId?: string) => {
     if (!user) return;
@@ -76,25 +117,43 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     // Fetch all units with building info
     const { data: unitData } = await supabase
       .from('units')
-      .select('id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, buildings(id, name, building_type)')
+      .select('id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, bed_labels, buildings(id, name, building_type)')
       .eq('owner_id', user.id)
       .order('unit_number');
 
     if (!unitData) { setLoading(false); return; }
-    setTotalUnitsCount(unitData.length);
+    const perBuilding: Record<string, number> = {};
+    unitData.forEach((u: any) => {
+      const bid = u.buildings?.id;
+      if (bid) perBuilding[bid] = (perBuilding[bid] ?? 0) + 1;
+    });
+    setUnitCounts(perBuilding);
 
-    // Fetch active occupant counts
+    // Fetch active residents (count per unit, and which bed each one has)
     const allIds = unitData.map((u: any) => u.id);
     let countMap: Record<string, number> = {};
+    const bedMap: Record<string, number[]> = {};
     if (allIds.length > 0) {
       const { data: rows } = await supabase
-        .from('tenants').select('unit_id').in('unit_id', allIds).eq('is_active', true);
+        .from('tenants').select('unit_id, bed_number').in('unit_id', allIds).eq('is_active', true);
       (rows ?? []).forEach((r: any) => {
         countMap[r.unit_id] = (countMap[r.unit_id] ?? 0) + 1;
+        if (r.bed_number) (bedMap[r.unit_id] ??= []).push(r.bed_number);
       });
     }
 
-    // Keep only units that have capacity for an occupant
+    // Residents added before beds were numbered still take a bed: give them the lowest free numbers
+    const takenBedsFor = (unitId: string, totalBeds: number): number[] => {
+      const taken = new Set(bedMap[unitId] ?? []);
+      let unnumbered = (countMap[unitId] ?? 0) - taken.size;
+      for (let n = 1; n <= totalBeds && unnumbered > 0; n++) {
+        if (!taken.has(n)) { taken.add(n); unnumbered--; }
+      }
+      return Array.from(taken);
+    };
+
+    // Keep only units that have room for another resident:
+    // a PG room while beds are free, any other unit only while it has no resident at all
     const vacantUnits: VacantUnit[] = (unitData ?? [])
       .map((u: any) => ({
         id: u.id,
@@ -102,7 +161,9 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         unit_type: u.unit_type,
         rent_per_bed: u.rent_per_bed,
         total_beds: u.total_beds,
+        bed_labels: u.bed_labels ?? [],
         active_count: countMap[u.id] ?? 0,
+        taken_beds: takenBedsFor(u.id, u.total_beds ?? 1),
         building_id: u.buildings?.id ?? '',
         building_name: u.buildings?.name ?? '',
         building_type: u.buildings?.building_type ?? 'residential',
@@ -115,52 +176,131 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
 
     setAllUnits(vacantUnits);
 
-    // Priority: forced (from focus) → user's last choice → first building
-    const buildingId = forceBuildingId ?? (currentBuildingRef.current || blds[0]?.id || '');
-    if (buildingId !== currentBuildingRef.current) {
-      currentBuildingRef.current = buildingId;
-    }
+    // A unit handed over by another screen wins over everything else
+    const pendingId = pendingUnitRef.current;
+    pendingUnitRef.current = '';
+    const pendingUnit = pendingId ? vacantUnits.find(u => u.id === pendingId) : undefined;
+
+    // Priority: the handed-over unit's property → forced (from focus) → user's last choice → first building
+    const buildingId = pendingUnit
+      ? pendingUnit.building_id
+      : (forceBuildingId ?? (currentBuildingRef.current || blds[0]?.id || ''));
+    currentBuildingRef.current = buildingId;
     setSelectedBuildingId(buildingId);
-    const newFiltered = buildingId
+    const newUnits = buildingId
       ? vacantUnits.filter(u => u.building_id === buildingId)
       : vacantUnits;
-    setUnits(newFiltered);
-    setFiltered(newFiltered);
+    setUnits(newUnits);
+    if (pendingUnit) setSelected(pendingUnit);
     setLoading(false);
   }, [user]);
 
   useFocusEffect(useCallback(() => {
-    // Always reset the selected unit when the screen gains focus so stale
-    // selections from a previous session don't carry over
-    setSelected(null);
-    setSearch('');
+    // Coming back with "Back" from the rent page keeps what was typed. After a resident was saved
+    // only the resident details and bed are cleared: the same property and room stay selected so the
+    // next bed can be added straight away. Every other visit starts clean.
+    const justSaved = savedKey !== lastSavedRef.current;
+    const returningFromRentPage = keepDetailsRef.current && !justSaved;
+    keepDetailsRef.current = false;
+    lastSavedRef.current = savedKey;
+    if (!returningFromRentPage) {
+      setSelected(null);
+      resetDetails();
+    }
+    setQuery('');
     setDropdownOpen(false);
+
+    if (preselectedUnitId && (justSaved || appliedUnitRef.current !== preselectedUnitId)) {
+      appliedUnitRef.current = preselectedUnitId;
+      pendingUnitRef.current = preselectedUnitId;   // re-selected after the reload (if it still has room)
+    }
 
     if (preselectedBuildingId && appliedPreselectedRef.current !== preselectedBuildingId) {
       appliedPreselectedRef.current = preselectedBuildingId;
       currentBuildingRef.current = preselectedBuildingId;
-      load(false, preselectedBuildingId);
+      load(justSaved, preselectedBuildingId);
     } else {
-      load(false, currentBuildingRef.current || undefined);
+      load(justSaved, currentBuildingRef.current || undefined);
     }
-  }, [load, preselectedBuildingId]));
+  }, [load, preselectedBuildingId, preselectedUnitId, savedKey]));
+
+  const closeUnitDropdown = () => {
+    setDropdownOpen(false);
+    setQuery('');
+    unitInputRef.current?.blur();
+  };
+
+  const openUnitDropdown = () => {
+    if (units.length === 0) return;
+    setBuildingDropdownOpen(false);
+    setDropdownOpen(true);
+  };
+
+  // Leaving the screen closes any open dropdown
+  useCloseOnBlur(() => { closeUnitDropdown(); setBuildingDropdownOpen(false); setRenamingBeds(false); });
+
+  // Unsaved bed names are dropped whenever another room or property is chosen
+  useEffect(() => { setRenamingBeds(false); }, [selected?.id, selectedBuildingId]);
 
   const onRefresh = async () => { setRefreshing(true); await load(true, currentBuildingRef.current || undefined); setRefreshing(false); };
 
-  const handleSearch = (q: string) => {
-    setSearch(q);
-    const lower = q.toLowerCase();
-    setFiltered(units.filter(u =>
-      u.unit_number.toLowerCase().includes(lower) ||
-      u.building_name.toLowerCase().includes(lower) ||
-      u.unit_type.toLowerCase().includes(lower)
-    ));
+  const goAddUnit = () => {
+    closeUnitDropdown();
+    if (selectedBuildingId) navigation.navigate('AddEditUnit', { buildingId: selectedBuildingId });
+    else navigation.navigate('AddEditBuilding', {});
   };
+
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? units.filter(u =>
+        u.unit_number.toLowerCase().includes(q) ||
+        u.building_name.toLowerCase().includes(q) ||
+        u.unit_type.toLowerCase().includes(q))
+    : units;
 
   const selectUnit = (unit: VacantUnit) => {
     setSelected(unit);
-    setSearch(`${unit.unit_number} — ${unit.building_name}`);
-    setDropdownOpen(false);
+    setBedNumber(null);
+    closeUnitDropdown();
+  };
+
+  // A PG room with exactly one free bed: pick it for the user
+  useEffect(() => {
+    if (!selected || selected.building_type !== 'pg') return;
+    const free: number[] = [];
+    for (let n = 1; n <= selected.total_beds; n++) if (!selected.taken_beds.includes(n)) free.push(n);
+    if (free.length === 1) setBedNumber(free[0]);
+  }, [selected]);
+
+  const cancelRenaming = () => {
+    setRenamingBeds(false);
+    setDraftLabels([]);
+  };
+
+  const startRenaming = () => {
+    if (!selected) return;
+    setDraftLabels(Array.from({ length: selected.total_beds }, (_, i) => selected.bed_labels[i] ?? ''));
+    setRenamingBeds(true);
+  };
+
+  // Save the bed names for this room. They are shown everywhere the bed appears.
+  const saveBedLabels = async () => {
+    if (!selected) return;
+    const cleaned = draftLabels.map(l => l.trim());
+    const names = cleaned.map((l, i) => (l || String(i + 1)).toLowerCase());
+    if (new Set(names).size !== names.length) {
+      showAlert('Duplicate bed names', 'Each bed in a room needs a different name.');
+      return;
+    }
+    setSavingLabels(true);
+    const { error } = await supabase.from('units').update({ bed_labels: cleaned.map(l => l || null) }).eq('id', selected.id);
+    setSavingLabels(false);
+    if (error) { showAlert('Error', 'Could not save the bed names. Please try again.'); return; }
+    const labels = cleaned.map(l => l || null);
+    setSelected({ ...selected, bed_labels: labels });
+    setAllUnits(prev => prev.map(u => (u.id === selected.id ? { ...u, bed_labels: labels } : u)));
+    setUnits(prev => prev.map(u => (u.id === selected.id ? { ...u, bed_labels: labels } : u)));
+    setRenamingBeds(false);
   };
 
   const handleBuildingSelect = (id: string) => {
@@ -168,29 +308,48 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     currentBuildingRef.current = id;
     setSelectedBuildingId(id);
     setSelected(null);
-    setSearch('');
+    setBedNumber(null);
+    setQuery('');
     setBuildingDropdownOpen(false);
-    const newUnits = allUnits.filter(u => u.building_id === id);
-    setUnits(newUnits);
-    setFiltered(newUnits);
+    setUnits(allUnits.filter(u => u.building_id === id));
+  };
+
+  const validate = () => {
+    const e: Record<string, string> = {};
+    if (!fullName.trim()) e.fullName = 'Resident full name is required';
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 10) e.phone = 'Enter a valid 10-digit mobile number';
+    if (selected?.building_type === 'pg' && !bedNumber) e.bed = 'Please select a bed';
+    setErrors(e);
+    return Object.keys(e).length === 0;
   };
 
   const proceed = () => {
-    if (!selected) return;
-    navigation.navigate('AddTenantStep2', {
+    if (!selected || !validate()) return;
+    keepDetailsRef.current = true;
+    navigation.navigate('AddTenantStep3', {
       buildingId: selected.building_id,
       unitId: selected.id,
       buildingType: selected.building_type,
+      tenantData: { residentType, stayType, fullName: fullName.trim(), phone, email, idType, idNumber, bedNumber },
     });
   };
 
   const selectedBuilding = buildings.find(b => b.id === selectedBuildingId);
+  const selectedBuildingUnitCount = unitCounts[selectedBuildingId] ?? 0;
+  const anyDropdownOpen = buildingDropdownOpen || dropdownOpen;
+  const isOwner = residentType === 'owner_occupant';
   const bannerSubtitle = loading
     ? 'Loading...'
     : `${units.length} vacant unit${units.length !== 1 ? 's' : ''} available`;
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* Tap outside an open dropdown to close it */}
+      <DropdownBackdrop
+        visible={anyDropdownOpen}
+        onPress={() => { setBuildingDropdownOpen(false); closeUnitDropdown(); }}
+      />
+
       <BlueBannerHeader
         title="Add Resident"
         subtitle={bannerSubtitle}
@@ -198,17 +357,22 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       />
 
       {/* Property selector — single box, expands in-place */}
-      <View style={styles.buildingDropdownBox}>
+      <View style={[styles.buildingDropdownBox, { zIndex: DROPDOWN_Z }]}>
         <TouchableOpacity
           style={styles.buildingDropdownTrigger}
-          onPress={() => { setBuildingDropdownOpen(v => !v); setDropdownOpen(false); }}
+          onPress={() => {
+            if (buildings.length === 0) return;
+            setBuildingDropdownOpen(v => !v); closeUnitDropdown();
+          }}
           activeOpacity={0.8}
         >
           <Ionicons name="business" size={16} color={COLORS.primary} />
-          <Text style={styles.buildingDropdownLabel} numberOfLines={1}>
-            {selectedBuilding?.name ?? 'Select Property / Community'}
-          </Text>
-          <Ionicons name={buildingDropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+          <PropertyLabel
+            name={selectedBuilding?.name ?? 'Select Property / Community'}
+            type={selectedBuilding?.building_type}
+            nameStyle={styles.buildingDropdownLabel}
+          />
+          <Ionicons name={dropdownArrow(buildingDropdownOpen, buildings.length > 0)} size={16} color={COLORS.muted} />
         </TouchableOpacity>
         {buildingDropdownOpen && (
           <View style={styles.buildingDropdownList}>
@@ -219,9 +383,11 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                 onPress={() => { handleBuildingSelect(b.id); setBuildingDropdownOpen(false); }}
               >
                 <Ionicons name="business-outline" size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.buildingDropdownItemText, selectedBuildingId === b.id && { color: COLORS.primary, fontWeight: '700' }]}>
-                  {b.name}
-                </Text>
+                <PropertyLabel
+                  name={b.name}
+                  type={b.building_type}
+                  nameStyle={[styles.buildingDropdownItemText, selectedBuildingId === b.id && { color: COLORS.primary, fontWeight: '700' }]}
+                />
                 {selectedBuildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}
@@ -229,161 +395,314 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         )}
       </View>
 
-      <FlatList
-        data={[]}
-        keyExtractor={() => 'dummy'}
-        renderItem={null}
+      <ScrollView
+        // While the unit dropdown is open the content sits above the screen backdrop (which then only
+        // covers the header); the body has its own backdrop below.
+        style={dropdownOpen ? { zIndex: DROPDOWN_Z } : undefined}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 32 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
-        ListHeaderComponent={
-          <View style={styles.body}>
+      >
+        <View style={styles.body}>
+          {dropdownOpen && <DropdownBackdrop visible onPress={closeUnitDropdown} />}
+          <View style={[styles.labelRow, { zIndex: DROPDOWN_Z }]}>
             <Text style={styles.sectionLabel}>Select Vacant Unit</Text>
+            {selectedBuildingId !== '' && (
+              <TouchableOpacity style={styles.addUnitLink} onPress={goAddUnit} activeOpacity={0.8} hitSlop={8}>
+                <Ionicons name="add-circle-outline" size={16} color={COLORS.primary} />
+                <Text style={styles.addUnitLinkText}>Add New Unit</Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
-            {/* Unit selector — single box, expands in-place when open */}
-            <View style={styles.unitDropdownBox}>
-              {/* Trigger row */}
+          {/* Unit selector — type in the box to search, or open it to pick */}
+          <View style={[styles.unitDropdownBox, { zIndex: DROPDOWN_Z }]}>
+            <View style={styles.unitDropdownTrigger}>
+              <Ionicons name={selected?.building_type === 'pg' ? 'bed-outline' : 'home-outline'} size={18} color={selected || dropdownOpen ? COLORS.primary : COLORS.muted} />
+              {selected && !dropdownOpen ? (
+                // A unit is chosen: show its details right here instead of in a separate card below
+                <TouchableOpacity style={styles.unitChosen} onPress={openUnitDropdown} activeOpacity={0.7}>
+                  <Text style={styles.unitChosenTitle} numberOfLines={1}>
+                    {selected.unit_number} — {selected.unit_type}
+                  </Text>
+                  <Text style={styles.unitDropdownItemSub} numberOfLines={1}>
+                    {selected.building_name} · {formatCurrency(selected.rent_per_bed)}
+                    {selected.building_type === 'pg'
+                      ? ` / bed · ${selected.total_beds - selected.active_count} bed${selected.total_beds - selected.active_count !== 1 ? 's' : ''} free`
+                      : ' / month'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TextInput
+                  ref={unitInputRef}
+                  style={styles.unitInput}
+                  placeholder={units.length === 0 ? 'No vacant units' : 'Search or select a unit...'}
+                  placeholderTextColor={COLORS.muted}
+                  value={query}
+                  editable={units.length > 0}
+                  autoFocus={dropdownOpen}
+                  onFocus={() => { if (units.length > 0) { setDropdownOpen(true); setBuildingDropdownOpen(false); } }}
+                  onChangeText={t => { setQuery(t); setDropdownOpen(true); }}
+                />
+              )}
+              {dropdownOpen && query.length > 0 && (
+                <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
+                  <Ionicons name="close-circle" size={16} color={COLORS.muted} />
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
-                style={styles.unitDropdownTrigger}
+                hitSlop={8}
                 onPress={() => {
                   // Nothing to choose from: don't open an empty box (the "No vacant units" card below explains why).
                   if (units.length === 0) return;
-                  setDropdownOpen(v => !v); setBuildingDropdownOpen(false);
-                  if (!dropdownOpen) { setSearch(''); setFiltered(units); }
+                  if (dropdownOpen) closeUnitDropdown();
+                  else openUnitDropdown();
                 }}
-                activeOpacity={0.8}
               >
-                <Ionicons name="home-outline" size={18} color={selected ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.unitDropdownTriggerText, !selected && { color: COLORS.muted }]} numberOfLines={1}>
-                  {selected ? `${selected.unit_number} — ${selected.building_name}` : 'Tap to select a unit...'}
-                </Text>
-                <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+                <Ionicons name={dropdownArrow(dropdownOpen, units.length > 0)} size={16} color={COLORS.muted} />
               </TouchableOpacity>
-
-              {/* List — opens inside the same box */}
-              {dropdownOpen && units.length > 0 && (
-                <View style={styles.unitDropdownList}>
-                  <View style={styles.unitSearchRow}>
-                    <Ionicons name="search" size={15} color={COLORS.muted} />
-                    <TextInput
-                      style={styles.unitSearchInput}
-                      placeholder="Search unit, property..."
-                      placeholderTextColor={COLORS.muted}
-                      value={search}
-                      onChangeText={handleSearch}
-                    />
-                    {search.length > 0 && (
-                      <TouchableOpacity onPress={() => { setSearch(''); setFiltered(units); }}>
-                        <Ionicons name="close-circle" size={15} color={COLORS.muted} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                  {filtered.length === 0 ? (
-                    <Text style={styles.unitDropdownEmpty}>No matching vacant units</Text>
-                  ) : (
-                    filtered.map(item => {
-                      const isSelected = selected?.id === item.id;
-                      const bedsFree = item.building_type === 'pg' ? item.total_beds - item.active_count : null;
-                      return (
-                        <TouchableOpacity
-                          key={item.id}
-                          style={[styles.unitDropdownItem, isSelected && styles.unitDropdownItemActive]}
-                          onPress={() => { selectUnit(item); setDropdownOpen(false); }}
-                        >
-                          <Ionicons
-                            name={item.building_type === 'pg' ? 'bed-outline' : 'home-outline'}
-                            size={16}
-                            color={isSelected ? COLORS.primary : COLORS.muted}
-                          />
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.unitDropdownItemText, isSelected && { color: COLORS.primary, fontWeight: '700' }]}>
-                              {item.unit_number} — {item.unit_type}
-                            </Text>
-                            <Text style={styles.unitDropdownItemSub}>
-                              {item.building_name} · {formatCurrency(item.rent_per_bed)}
-                              {item.building_type === 'pg' ? ` / bed · ${bedsFree} free` : ' / month'}
-                            </Text>
-                          </View>
-                          {isSelected && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
-                        </TouchableOpacity>
-                      );
-                    })
-                  )}
-                </View>
-              )}
             </View>
 
-            {/* Selected unit detail card */}
-            {selected && (
-              <View style={styles.selectedCard}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.selectedTitle}>{selected.unit_number} · {selected.unit_type}</Text>
-                  <Text style={styles.selectedSub}>
-                    {selected.building_type === 'pg' ? '🏨' : '🏠'} {selected.building_name}
-                  </Text>
-                  <Text style={styles.selectedRent}>
-                    {formatCurrency(selected.rent_per_bed)}
-                    {selected.building_type === 'pg' ? ' / bed' : ' / month'}
-                  </Text>
-                  {selected.building_type === 'pg' && (
-                    <Text style={styles.selectedBeds}>
-                      {selected.total_beds - selected.active_count} bed{selected.total_beds - selected.active_count !== 1 ? 's' : ''} free
-                    </Text>
-                  )}
-                </View>
-                <View style={[styles.badge, { backgroundColor: COLORS.successLight }]}>
-                  <Text style={[styles.badgeText, { color: COLORS.success }]}>Vacant</Text>
-                </View>
-              </View>
-            )}
-
-            {/* Proceed button */}
-            <TouchableOpacity
-              style={[styles.proceedBtn, !selected && styles.proceedBtnDisabled]}
-              onPress={proceed}
-              disabled={!selected}
-            >
-              <Ionicons name="person-add-outline" size={20} color="#fff" />
-              <Text style={styles.proceedText}>Continue to Resident Details →</Text>
-            </TouchableOpacity>
-
-            {units.length === 0 && !loading && (
-              <View style={styles.empty}>
-                <Ionicons
-                  name={totalUnitsCount === 0 ? "business-outline" : "home-outline"}
-                  size={48}
-                  color={totalUnitsCount === 0 ? COLORS.primary : COLORS.warning}
-                />
-                <Text style={styles.emptyTitle}>
-                  {totalUnitsCount === 0
-                    ? 'No Units Added Yet'
-                    : 'No Vacant Units in this Property'}
-                </Text>
-                <Text style={styles.emptyText}>
-                  {totalUnitsCount === 0
-                    ? 'Add properties and units before assigning residents.'
-                    : 'All units in this property are currently occupied. Add a new unit to continue.'}
-                </Text>
-                <TouchableOpacity
-                  style={styles.addUnitBtn}
-                  onPress={() => {
-                    if (selectedBuildingId) {
-                      navigation.navigate('AddEditUnit', { buildingId: selectedBuildingId });
-                    } else {
-                      navigation.navigate('AddEditBuilding', {});
-                    }
-                  }}
-                >
-                  <Ionicons name="add-circle-outline" size={18} color="#fff" />
-                  <Text style={styles.addUnitBtnText}>
-                    {totalUnitsCount === 0 ? 'Add New Property' : 'Add New Unit / Flat'}
-                  </Text>
-                </TouchableOpacity>
+            {/* List — opens inside the same box */}
+            {dropdownOpen && units.length > 0 && (
+              <View style={styles.unitDropdownList}>
+                {filtered.length === 0 ? (
+                  <Text style={styles.unitDropdownEmpty}>No matching vacant units</Text>
+                ) : (
+                  filtered.map(item => {
+                    const isSelected = selected?.id === item.id;
+                    const bedsFree = item.building_type === 'pg' ? item.total_beds - item.active_count : null;
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        style={[styles.unitDropdownItem, isSelected && styles.unitDropdownItemActive]}
+                        onPress={() => selectUnit(item)}
+                      >
+                        <Ionicons
+                          name={item.building_type === 'pg' ? 'bed-outline' : 'home-outline'}
+                          size={16}
+                          color={isSelected ? COLORS.primary : COLORS.muted}
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.unitDropdownItemText, isSelected && { color: COLORS.primary, fontWeight: '700' }]}>
+                            {item.unit_number} — {item.unit_type}
+                          </Text>
+                          <Text style={styles.unitDropdownItemSub}>
+                            {item.building_name} · {formatCurrency(item.rent_per_bed)}
+                            {item.building_type === 'pg' ? ` / bed · ${bedsFree} free` : ' / month'}
+                          </Text>
+                        </View>
+                        {isSelected && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
               </View>
             )}
           </View>
-        }
-      />
 
-    </View>
+          {/* PG: pick the bed */}
+          {selected && selected.building_type === 'pg' && (
+            <View>
+              <View style={styles.bedHeader}>
+                <Text style={styles.sectionLabel}>
+                  Select Bed <Text style={{ color: COLORS.danger }}>*</Text>
+                </Text>
+                {renamingBeds ? (
+                  <View style={styles.renameActions}>
+                    <TouchableOpacity onPress={cancelRenaming} disabled={savingLabels} hitSlop={8}>
+                      <Text style={[styles.renameLink, { color: COLORS.muted }]}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={saveBedLabels} disabled={savingLabels} hitSlop={8}>
+                      <Text style={styles.renameLink}>{savingLabels ? 'Saving…' : 'Save beds'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <TouchableOpacity onPress={startRenaming} hitSlop={8}>
+                    <Text style={styles.renameLink}>Rename beds</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View style={styles.bedRow}>
+                {Array.from({ length: selected.total_beds }, (_, i) => i + 1).map(n => {
+                  const taken = selected.taken_beds.includes(n);
+                  const chosen = bedNumber === n;
+                  if (renamingBeds) {
+                    return (
+                      <View key={n} style={[styles.bedBtn, styles.bedBtnEditing]}>
+                        <Ionicons name="bed-outline" size={20} color={COLORS.primary} />
+                        <TextInput
+                          style={styles.bedInput}
+                          value={draftLabels[n - 1] ?? ''}
+                          onChangeText={t => setDraftLabels(prev => prev.map((l, i) => (i === n - 1 ? t : l)))}
+                          placeholder={String(n)}
+                          placeholderTextColor={COLORS.muted}
+                          maxLength={5}
+                          autoCapitalize="characters"
+                          autoCorrect={false}
+                          selectTextOnFocus
+                        />
+                      </View>
+                    );
+                  }
+                  return (
+                    <TouchableOpacity
+                      key={n}
+                      disabled={taken}
+                      activeOpacity={0.8}
+                      onPress={() => { setBedNumber(n); setErrors(prev => ({ ...prev, bed: '' })); }}
+                      style={[styles.bedBtn, chosen && styles.bedBtnChosen, taken && styles.bedBtnTaken]}
+                    >
+                      <Ionicons
+                        name={taken || chosen ? 'bed' : 'bed-outline'}
+                        size={20}
+                        color={chosen ? '#fff' : taken ? COLORS.muted : COLORS.success}
+                      />
+                      <Text
+                        style={[styles.bedNum, chosen && { color: '#fff' }, taken && { color: COLORS.muted }]}
+                        numberOfLines={1}
+                      >
+                        {bedLabel(selected.bed_labels, n)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {renamingBeds ? (
+                <Text style={styles.bedHint}>Type a name for each bed (up to 5 letters or numbers), then tap Save beds.</Text>
+              ) : null}
+              {errors.bed ? <Text style={styles.bedError}>{errors.bed}</Text> : null}
+            </View>
+          )}
+
+          {/* Resident details — shown once a unit is chosen */}
+          {selected && (
+            <View>
+              <Text style={[styles.sectionLabel, { marginBottom: 8 }]}>Resident Details</Text>
+
+              <SelectField
+                compact
+                label="Resident Type"
+                required
+                options={RESIDENT_TYPES.map(r => r.label)}
+                value={RESIDENT_TYPES.find(r => r.id === residentType)?.label ?? 'Tenant (Rent Payer)'}
+                onChange={(val) => {
+                  const found = RESIDENT_TYPES.find(r => r.label === val);
+                  if (found) setResidentType(found.id);
+                }}
+              />
+
+              {!isOwner && (
+                <SelectField
+                  compact
+                  label="Stay Type"
+                  required
+                  options={STAY_TYPES.map(s => s.label)}
+                  value={STAY_TYPES.find(s => s.id === stayType)?.label ?? 'Month Wise'}
+                  onChange={(val) => {
+                    const found = STAY_TYPES.find(s => s.label === val);
+                    if (found) setStayType(found.id);
+                  }}
+                />
+              )}
+
+              <FormField
+                compact
+                label={
+                  residentType === 'owner_occupant'
+                    ? 'Owner Resident Full Name'
+                    : residentType === 'guest'
+                    ? 'Guest Full Name'
+                    : 'Tenant Full Name'
+                }
+                required
+                placeholder="e.g. Ramesh Kumar"
+                value={fullName}
+                onChangeText={setFullName}
+                error={errors.fullName}
+              />
+              <FormField
+                compact
+                label="Mobile Number"
+                required
+                placeholder="10-digit number"
+                keyboardType="phone-pad"
+                maxLength={10}
+                value={phone}
+                onChangeText={setPhone}
+                error={errors.phone}
+              />
+              <FormField
+                compact
+                label="Email (optional)"
+                placeholder="email@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={email}
+                onChangeText={setEmail}
+              />
+              <SelectField
+                compact
+                label="ID Proof Type"
+                options={[...ID_TYPES]}
+                value={idType}
+                onChange={setIdType}
+              />
+              {idType ? (
+                <FormField
+                  compact
+                  label={`${idType} Number`}
+                  placeholder="ID number"
+                  value={idNumber}
+                  onChangeText={setIdNumber}
+                  autoCapitalize="characters"
+                />
+              ) : null}
+            </View>
+          )}
+
+          {/* Proceed button */}
+          {selected && (
+            <TouchableOpacity style={styles.proceedBtn} onPress={proceed}>
+              <Ionicons name="person-add-outline" size={20} color="#fff" />
+              <Text style={styles.proceedText}>
+                {isOwner ? 'Next: Maintenance & Details →' : 'Next: Rent & Deposit →'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {units.length === 0 && !loading && (
+            <View style={styles.empty}>
+              <Ionicons
+                name={!selectedBuildingId || selectedBuildingUnitCount === 0 ? "business-outline" : "home-outline"}
+                size={48}
+                color={!selectedBuildingId || selectedBuildingUnitCount === 0 ? COLORS.primary : COLORS.warning}
+              />
+              <Text style={styles.emptyTitle}>
+                {!selectedBuildingId
+                  ? 'No Property Added Yet'
+                  : selectedBuildingUnitCount === 0
+                  ? 'No Units Added Yet'
+                  : 'No Vacant Units in this Property'}
+              </Text>
+              <Text style={styles.emptyText}>
+                {!selectedBuildingId
+                  ? 'Add a property before assigning residents.'
+                  : selectedBuildingUnitCount === 0
+                  ? 'Add a unit to this property before assigning residents.'
+                  : 'All units in this property are currently occupied. Add a new unit to continue.'}
+              </Text>
+              <TouchableOpacity style={styles.addUnitBtn} onPress={goAddUnit}>
+                <Ionicons name="add-circle-outline" size={18} color="#fff" />
+                <Text style={styles.addUnitBtnText}>
+                  {!selectedBuildingId ? 'Add New Property' : 'Add New Unit'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -407,8 +726,8 @@ const styles = StyleSheet.create({
   },
   buildingDropdownItemActive: { backgroundColor: '#EFF6FF' },
   buildingDropdownItemText: { flex: 1, fontSize: 14, fontWeight: '600', color: COLORS.text },
-  body: { padding: 20, gap: 16 },
-  sectionLabel: { fontSize: 13, fontWeight: '700', color: COLORS.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  body: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 10 },
+  sectionLabel: { fontSize: 14, fontWeight: '700', color: COLORS.muted },
 
   unitDropdownBox: {
     backgroundColor: COLORS.white,
@@ -419,19 +738,12 @@ const styles = StyleSheet.create({
   },
   unitDropdownTrigger: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    padding: 14,
+    paddingHorizontal: 14, paddingVertical: 8, minHeight: 48,
   },
-  unitDropdownTriggerText: { flex: 1, fontSize: 15, fontWeight: '600', color: COLORS.text },
+  unitInput: { flex: 1, fontSize: 15, fontWeight: '600', color: COLORS.text, paddingVertical: 6 },
   unitDropdownList: {
     borderTopWidth: 1, borderTopColor: COLORS.border,
   },
-  unitSearchRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingHorizontal: 12, paddingVertical: 10,
-    borderBottomWidth: 1, borderBottomColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  unitSearchInput: { flex: 1, fontSize: 14, color: COLORS.text },
   unitDropdownItem: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     paddingHorizontal: 14, paddingVertical: 12,
@@ -441,29 +753,39 @@ const styles = StyleSheet.create({
   unitDropdownItemText: { flex: 1, fontSize: 14, fontWeight: '600', color: COLORS.text },
   unitDropdownItemSub: { fontSize: 11, color: COLORS.muted, marginTop: 1 },
   unitDropdownEmpty: { fontSize: 13, color: COLORS.muted, textAlign: 'center', paddingVertical: 16 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  addUnitLink: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  addUnitLinkText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
 
-  selectedCard: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: COLORS.white, borderRadius: 12, padding: 16,
-    borderLeftWidth: 4, borderLeftColor: COLORS.success,
-    shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
-    gap: 12,
+  unitChosen: { flex: 1, paddingVertical: 2 },
+  unitChosenTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text },
+
+  bedHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  renameLink: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
+  renameActions: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  bedHint: { fontSize: 11, color: COLORS.muted, marginTop: 6 },
+  bedBtnEditing: { borderColor: COLORS.primary, borderStyle: 'dashed' },
+  bedInput: {
+    width: 40, paddingVertical: 0, paddingHorizontal: 0, textAlign: 'center',
+    fontSize: 12, fontWeight: '700', color: COLORS.text,
   },
-  selectedTitle: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  selectedSub: { fontSize: 13, color: COLORS.muted, marginTop: 2 },
-  selectedRent: { fontSize: 14, color: COLORS.primary, fontWeight: '600', marginTop: 4 },
-  selectedBeds: { fontSize: 12, color: COLORS.success, fontWeight: '600', marginTop: 2 },
-  badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  bedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bedBtn: {
+    minWidth: 44, paddingHorizontal: 4, alignItems: 'center', paddingVertical: 4, borderRadius: 8,
+    borderWidth: 1.5, borderColor: COLORS.success, backgroundColor: COLORS.white,
+  },
+  bedBtnChosen: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  bedBtnTaken: { backgroundColor: COLORS.surface, borderColor: COLORS.border, opacity: 0.7 },
+  bedNum: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  bedError: { color: COLORS.danger, fontSize: 12, marginTop: 4 },
 
   proceedBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 16,
+    backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 13, marginTop: 4,
   },
-  proceedBtnDisabled: { backgroundColor: COLORS.muted, opacity: 0.5 },
-  proceedText: { color: '#fff', fontWeight: '700', fontSize: 17 },
+  proceedText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 
-  empty: { alignItems: 'center', paddingTop: 60, gap: 8 },
+  empty: { alignItems: 'center', paddingTop: 24, gap: 6 },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text },
   emptyText: { fontSize: 14, color: COLORS.muted, textAlign: 'center', paddingHorizontal: 16 },
   addUnitBtn: {
@@ -472,5 +794,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20, paddingVertical: 12, marginTop: 8,
   },
   addUnitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-
 });

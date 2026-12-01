@@ -9,9 +9,11 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS } from '../../constants';
-import { formatDate } from '../../utils';
+import { formatDate, formatMoveIn, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'OccupiedTenants'>;
 
@@ -69,7 +71,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
 
     let query = supabase
       .from('tenants')
-      .select('id, full_name, phone, move_in_date, units(unit_number, building_id, buildings(name, building_type))')
+      .select('id, full_name, phone, move_in_date, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type))')
       .eq('owner_id', user.id)
       .eq('is_active', true)
       .order('full_name');
@@ -81,7 +83,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
       full_name: t.full_name,
       phone: t.phone,
       move_in_date: t.move_in_date,
-      unit_number: t.units?.unit_number ?? '—',
+      unit_number: formatUnitBed(t.units?.unit_number, t.bed_number, t.units?.buildings?.building_type, t.units?.bed_labels),
       building_name: t.units?.buildings?.name ?? '—',
       building_type: t.units?.buildings?.building_type ?? 'residential',
       building_id: t.units?.building_id ?? '',
@@ -103,8 +105,8 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
       setSelectedBuildingId(contextBuildingId);
     }
     load();
-    return () => setDropdownOpen(false);
   }, [load]));
+  useCloseOnBlur(() => setDropdownOpen(false));
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
   const handleSearch = (q: string) => {
@@ -127,6 +129,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
+      <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
         title="Record Payment"
         subtitle={bannerSubtitle}
@@ -134,11 +137,11 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
       />
 
       {/* Building selector — single box, expands in-place */}
-      <View style={styles.dropdownBox}>
-        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => setDropdownOpen(v => !v)} activeOpacity={0.8}>
+      <View style={[styles.dropdownBox, { zIndex: DROPDOWN_Z }]}>
+        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setDropdownOpen(v => !v); }} activeOpacity={0.8}>
           <Ionicons name="business-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+          <PropertyLabel name={dropdownLabel} type={selectedBuilding?.building_type} nameStyle={styles.dropdownLabel} />
+          <Ionicons name={dropdownArrow(dropdownOpen, buildings.length > 0)} size={16} color={COLORS.muted} />
         </TouchableOpacity>
         {dropdownOpen && (
           <View style={styles.dropdownList}>
@@ -149,9 +152,11 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
                 onPress={() => { setSelectedBuildingId(b.id); setDropdownOpen(false); }}
               >
                 <Ionicons name={b.building_type === 'pg' ? 'bed-outline' : 'business-outline'} size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}>
-                  {b.name}
-                </Text>
+                <PropertyLabel
+                  name={b.name}
+                  type={b.building_type}
+                  nameStyle={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}
+                />
                 {selectedBuildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}
@@ -191,7 +196,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.card}
-            onPress={() => navigation.navigate('TenantProfile', { tenantId: item.id })}
+            onPress={() => navigation.navigate('RecordPayment', { tenantId: item.id })}
           >
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>{item.full_name[0].toUpperCase()}</Text>
@@ -202,7 +207,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
                 {item.building_type === 'pg' ? '🏨' : '🏠'} {item.building_name} · {item.unit_number}
               </Text>
               <Text style={styles.meta}>📞 {item.phone}</Text>
-              <Text style={styles.meta}>Since {formatDate(item.move_in_date)}</Text>
+              <Text style={styles.meta}>{formatMoveIn(item.move_in_date)}</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
           </TouchableOpacity>

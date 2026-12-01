@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Switch,
 } from 'react-native';
@@ -14,8 +14,8 @@ import { COLORS } from '../../constants';
 import Card from '../../components/common/Card';
 import { formatDate, showAlert } from '../../utils';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
-
-const BIOMETRIC_KEY = 'rentease_biometric_enabled';
+import { BIOMETRIC_KEY } from '../../lib/appLock';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 export default function SettingsScreen() {
   const navigation = useNavigation();
@@ -32,15 +32,22 @@ export default function SettingsScreen() {
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricEnabled, setBiometricEnabled] = useState(false);
 
-  useEffect(() => {
-    if (profile) {
-      setName(profile.full_name ?? '');
-      setEmail(profile.email ?? '');
-      setPhone(profile.phone ?? '');
-      setDob(profile.dob ?? '');
-    }
-    checkBiometricSupport();
+  // Put the saved profile values back into the fields (also used to drop unsaved edits).
+  const resetFields = useCallback(() => {
+    setName(profile?.full_name ?? '');
+    setEmail(profile?.email ?? '');
+    setPhone(profile?.phone ?? '');
+    setDob(profile?.dob ?? '');
+    setNewPassword('');
   }, [profile]);
+
+  useEffect(() => {
+    resetFields();
+    checkBiometricSupport();
+  }, [resetFields]);
+
+  // Leaving the tab without saving discards what was typed.
+  useCloseOnBlur(resetFields);
 
   const checkBiometricSupport = async () => {
     try {

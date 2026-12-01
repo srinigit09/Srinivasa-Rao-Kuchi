@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -9,9 +9,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Unit } from '../../types';
-import { formatCurrency } from '../../utils';
+import { formatCurrency, showAlert, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteUnits } from '../../lib/bulkDelete';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'BuildingDetail'>;
@@ -22,6 +26,7 @@ interface TenantRow {
   id: string;
   full_name: string;
   is_active: boolean;
+  bed_number?: number | null;
   resident_type?: 'tenant' | 'owner_occupant';
 }
 
@@ -38,12 +43,14 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
   const [noticesCount, setNoticesCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     const [{ data: b }, { data: u }, { count: rCount }, { count: nCount }] = await Promise.all([
       supabase.from('buildings').select('*').eq('id', buildingId).single(),
-      supabase.from('units').select('*, tenants(id, full_name, is_active, resident_type)').eq('building_id', buildingId).order('unit_number'),
+      supabase.from('units').select('*, tenants(id, full_name, is_active, resident_type, bed_number)').eq('building_id', buildingId).order('unit_number'),
       supabase.from('maintenance_requests').select('id', { count: 'exact', head: true }).eq('building_id', buildingId).neq('status', 'Resolved'),
       supabase.from('society_notices').select('id', { count: 'exact', head: true }).eq('building_id', buildingId),
     ]);
@@ -55,22 +62,49 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
   }, [buildingId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useCloseOnBlur(() => multi.clear());
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+
+  const confirmDeleteSelected = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} unit${ids.length > 1 ? 's' : ''}?`,
+      'Residents, payments and records of these units are deleted too. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteUnits(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load(true);
+          },
+        },
+      ],
+    );
+  };
 
   const deleteUnit = (id: string) => guard(() => confirmDeleteUnit(id));
   const confirmDeleteUnit = async (id: string) => {
-    Alert.alert('Delete Unit?', 'This will remove the unit and any resident data.', [
+    showAlert('Delete Unit?', 'This will remove the unit and any resident data.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: async () => { await supabase.from('units').delete().eq('id', id); load(); } },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          const err = await deleteUnits([id]);
+          if (err) { showAlert('Error', err); return; }
+          load();
+        },
+      },
     ]);
   };
 
   const openAddTenant = (item: UnitWithTenants) => {
-    navigation.navigate('AddTenantStep2', {
-      buildingId,
-      unitId: item.id,
-      buildingType: (building?.building_type ?? 'residential') as any,
-    });
+    navigation.navigate('AddNewTenant', { preselectedBuildingId: buildingId, preselectedUnitId: item.id });
   };
 
   const buildingType = building?.building_type ?? 'residential';
@@ -88,7 +122,8 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
         data={units}
         keyExtractor={u => u.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
           <View>
             {building && (
@@ -177,6 +212,12 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                 {buildingType === 'individual_house' ? 'Add Unit / Section' : isPG ? 'Add Room / Unit' : 'Add Flat / Unit'}
               </Text>
             </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={units.length}
+              onSelectAll={() => multi.selectAll(units.map(u => u.id))}
+              onClear={multi.clear}
+            />
           </View>
         }
         ListEmptyComponent={loading ? null : (
@@ -193,8 +234,9 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
             ? activeTenants.length < item.total_beds
             : activeTenants.length === 0;
 
+          const isSelected = multi.selected.has(item.id);
           return (
-            <View style={styles.unitCard}>
+            <View style={[styles.unitCard, isSelected && styles.unitCardSelected]}>
               <View style={styles.unitLeft}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={styles.unitNum}>{item.unit_number}</Text>
@@ -219,7 +261,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                         onPress={() => navigation.navigate('TenantProfile', { tenantId: t.id })}
                       >
                         <Text style={styles.tenantChipText}>
-                          {t.resident_type === 'owner_occupant' ? '👑' : '👤'} {t.full_name}
+                          {t.resident_type === 'owner_occupant' ? '👑' : '👤'} {t.full_name}{isPG && t.bed_number ? ` · Bed ${bedLabel(item.bed_labels, t.bed_number)}` : ''}
                         </Text>
                         <Ionicons name="chevron-forward" size={12} color={COLORS.primary} />
                       </TouchableOpacity>
@@ -232,7 +274,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                   <TouchableOpacity style={styles.addTenantBtn} onPress={() => openAddTenant(item)}>
                     <Ionicons name="person-add-outline" size={13} color={COLORS.success} />
                     <Text style={styles.addTenantText}>
-                      {isPG ? 'Add Bed Tenant' : 'Add Occupant / Tenant'}
+                      {isPG ? 'Add Bed Resident' : 'Add Resident'}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -250,20 +292,25 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                     {isVacant ? 'Vacant' : isPG ? `${activeTenants.length}/${item.total_beds} beds` : 'Occupied'}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  onPress={() => navigation.navigate('AddEditUnit', { buildingId, unitId: item.id })}
-                  style={styles.iconBtn}
-                >
-                  <Ionicons name="pencil-outline" size={16} color={COLORS.primary} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => deleteUnit(item.id)} style={styles.iconBtn}>
-                  <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
-                </TouchableOpacity>
+                <View style={styles.iconRow}>
+                  <TouchableOpacity
+                    onPress={() => navigation.navigate('AddEditUnit', { buildingId, unitId: item.id })}
+                    style={styles.iconBtn}
+                  >
+                    <Ionicons name="pencil-outline" size={16} color={COLORS.primary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => deleteUnit(item.id)} style={styles.iconBtn}>
+                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                  </TouchableOpacity>
+                  <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
+                </View>
               </View>
             </View>
           );
         }}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDeleteSelected)} busy={deleting} />
     </View>
   );
 }
@@ -316,6 +363,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'flex-start',
     shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
   },
+  unitCardSelected: { backgroundColor: COLORS.primaryLight },
+  iconRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   unitLeft: { flex: 1, gap: 4 },
   unitNum: { fontSize: 16, fontWeight: '700', color: COLORS.text },
   floorText: { fontSize: 12, color: COLORS.muted },

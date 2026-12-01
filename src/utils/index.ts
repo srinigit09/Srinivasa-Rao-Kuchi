@@ -31,6 +31,34 @@ export const formatDate = (dateStr: string | null): string => {
   return _formatDate(_parse(dateStr));
 };
 
+/** "Moved in 5 Jan 2026", or "Moving in 15 Dec 2026" when the move-in date is still ahead (a booking). */
+export const formatMoveIn = (dateStr: string | null): string => {
+  if (!dateStr) return 'Move-in date not set';
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  return `${dateStr.slice(0, 10) > todayStr ? 'Moving in' : 'Moved in'} ${formatDate(dateStr)}`;
+};
+/**
+ * The name shown for a PG bed. A resident keeps a fixed slot (1, 2, 3…); the owner can give each slot
+ * a name of their own (A1, 2B, Window…) which is stored per room in units.bed_labels.
+ * Falls back to the slot number when no name was set.
+ */
+export const bedLabel = (labels: (string | null)[] | null | undefined, slot: number): string =>
+  labels?.[slot - 1]?.trim() || String(slot);
+
+/** "101" for most properties, "101 · Bed A1" for a PG resident that has a bed assigned. */
+export const formatUnitBed = (
+  unitNumber: string | null | undefined,
+  bedNumber: number | null | undefined,
+  buildingType: string | null | undefined,
+  bedLabels?: (string | null)[] | null,
+): string => {
+  const unit = unitNumber ?? '—';
+  return buildingType === 'pg' && bedNumber ? `${unit} · Bed ${bedLabel(bedLabels, bedNumber)}` : unit;
+};
+
+
+
 export const formatMonth = (dateStr: string): string =>
   _formatMonth(_parse(dateStr));
 

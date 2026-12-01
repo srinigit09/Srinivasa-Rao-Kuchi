@@ -8,7 +8,7 @@ import { RouteProp } from '@react-navigation/native';
 import { supabase } from '../../lib/supabase';
 import { COLORS } from '../../constants';
 import { Payment } from '../../types';
-import { formatCurrency, formatDate, formatMonth } from '../../utils';
+import { formatCurrency, formatDate, formatMonth, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 
@@ -25,7 +25,7 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
 
   const load = useCallback(async () => {
     const [{ data: t }, { data: p }] = await Promise.all([
-      supabase.from('tenants').select('full_name, units(unit_number, buildings(name))').eq('id', tenantId).single(),
+      supabase.from('tenants').select('full_name, bed_number, units(unit_number, bed_labels, buildings(name, building_type))').eq('id', tenantId).single(),
       supabase.from('payments').select('*').eq('tenant_id', tenantId).order('payment_month', { ascending: false }),
     ]);
     setTenant(t);
@@ -50,7 +50,9 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
             {tenant && (
               <View style={styles.header}>
                 <Text style={styles.name}>{tenant.full_name}</Text>
-                <Text style={styles.meta}>{tenant.units?.buildings?.name} · {tenant.units?.unit_number}</Text>
+                <Text style={styles.meta}>
+                  {tenant.units?.buildings?.name} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
+                </Text>
               </View>
             )}
             <View style={styles.summary}>

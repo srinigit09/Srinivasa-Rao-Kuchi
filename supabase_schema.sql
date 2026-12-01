@@ -176,6 +176,17 @@ create table if not exists public.otp_attempts (
 create index if not exists idx_otp_attempts_lookup on public.otp_attempts (kind, phone, created_at);
 alter table public.otp_attempts enable row level security;
 revoke all on public.otp_attempts from anon, authenticated;
+-- Rate-limit log for the send-report edge function. Service role only.
+create table if not exists public.report_email_log (
+  id         bigint generated always as identity primary key,
+  user_id    uuid        not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_report_email_log_lookup on public.report_email_log (user_id, created_at);
+alter table public.report_email_log enable row level security;
+revoke all on public.report_email_log from anon, authenticated;
+
+
 
 notify pgrst, 'reload schema';
 
@@ -246,6 +257,8 @@ create table if not exists public.units (
 alter table public.units add column if not exists floor_number        text;
 alter table public.units add column if not exists monthly_maintenance numeric(10,2) default 0;
 alter table public.units add column if not exists resident_type       text default 'tenant';
+-- PG only: owner-chosen names for the beds of a room (index 0 = bed slot 1). Empty = show 1, 2, 3…
+alter table public.units add column if not exists bed_labels          text[];
 
 -- ── Row Level Security ────────────────────────────────────
 alter table public.units enable row level security;
@@ -291,6 +304,8 @@ alter table public.tenants add column if not exists expected_vacate_date date;
 alter table public.tenants add column if not exists deposit_returned     numeric(10,2) default 0;
 alter table public.tenants add column if not exists emergency_name       text;
 alter table public.tenants add column if not exists emergency_phone      text;
+-- PG only: which bed (1..units.total_beds) of the room the resident has
+alter table public.tenants add column if not exists bed_number           int;
 
 -- Resident type constraint (tenant / owner_occupant / guest)
 alter table public.tenants drop constraint if exists tenants_resident_type_check;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -11,7 +11,7 @@ import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import SelectField from '../../components/common/SelectField';
 import { COLORS, PAYMENT_MODES } from '../../constants';
-import { formatCurrency, currentMonthDate } from '../../utils';
+import { formatCurrency, currentMonthDate, showAlert, formatUnitBed } from '../../utils';
 import Card from '../../components/common/Card';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import DatePickerField from '../../components/common/DatePickerField';
@@ -38,10 +38,11 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
   const [otherLabel, setOtherLabel] = useState('');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.from('tenants')
-      .select('full_name, resident_type, rent_override, units(rent_per_bed, monthly_maintenance, unit_number, buildings(name, monthly_maintenance_charge))')
+      .select('full_name, resident_type, rent_override, bed_number, units(rent_per_bed, monthly_maintenance, unit_number, bed_labels, buildings(name, building_type, monthly_maintenance_charge))')
       .eq('id', tenantId).single()
       .then(({ data }) => {
         if (data) {
@@ -50,7 +51,8 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
           const rent = isOwner ? 0 : (data.rent_override ?? (data as any).units?.rent_per_bed ?? 0);
           const maint = (data as any).units?.monthly_maintenance ?? (data as any).units?.buildings?.monthly_maintenance_charge ?? 0;
           setAmountDue(String(rent));
-          if (maint > 0) setMaintenanceCharge(String(maint));
+          // PG payments have no maintenance line, so don't pre-fill one.
+          if (maint > 0 && (data as any).units?.buildings?.building_type !== 'pg') setMaintenanceCharge(String(maint));
         }
       });
     if (paymentId) {
@@ -84,17 +86,29 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
 
   const save = async () => {
     if (!amountPaid && !advancePaid) {
-      Alert.alert('Required', 'Please enter at least an amount paid or advance paid.');
+      showAlert('Required', 'Please enter at least an amount paid or advance paid.');
       return;
     }
     setLoading(true);
 
-    const { data: rcpNo } = await supabase.rpc('next_receipt_number', { p_owner_id: user!.id });
+    // A payment that already exists (opened for edit, or saved a moment ago) keeps its receipt number.
+    const existingId = paymentId ?? savedId;
+    let rcpNo: string | null = null;
+    if (!existingId) {
+      const { data, error: rcpError } = await supabase.rpc('next_receipt_number', { p_owner_id: user!.id });
+      if (rcpError || !data) {
+        setLoading(false);
+        showAlert('Error', rcpError?.message ?? 'Could not generate a receipt number. Please try again.');
+        return;
+      }
+      rcpNo = data;
+    }
 
     const payload = {
       owner_id: user!.id,
       tenant_id: tenantId,
-      payment_month: paymentMonth,
+      // Payments are tracked per month, so always store the 1st of the chosen month.
+      payment_month: paymentMonth.substring(0, 7) + '-01',
       amount_due: parseFloat(amountDue) || 0,
       amount_paid: parseFloat(amountPaid) || 0,
       advance_paid: parseFloat(advancePaid) || 0,
@@ -106,21 +120,27 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
       other_charges: parseFloat(otherCharges) || 0,
       other_label: otherLabel || null,
       notes: notes || null,
-      receipt_number: rcpNo,
+      ...(rcpNo ? { receipt_number: rcpNo } : {}),
     };
 
-    const { data: savedPayment, error } = paymentId
-      ? await supabase.from('payments').update(payload).eq('id', paymentId).select().single()
+    const { data: savedPayment, error } = existingId
+      ? await supabase.from('payments').update(payload).eq('id', existingId).select().single()
       : await supabase.from('payments').insert(payload).select().single();
 
     setLoading(false);
-    if (error) { Alert.alert('Error', error.message); return; }
-    navigation.replace('Receipt', { paymentId: savedPayment.id });
+    if (error || !savedPayment) { showAlert('Error', error?.message ?? 'Could not save the payment. Please try again.'); return; }
+    setSavedId(savedPayment.id);
+    showAlert(
+      'Payment Saved',
+      `Payment of ${formatCurrency(totalPaying)} was saved successfully. Your receipt is ready.`,
+      [{ text: 'View Receipt', onPress: () => navigation.replace('Receipt', { paymentId: savedPayment.id }) }],
+    );
   };
 
   const isOwner = tenant?.resident_type === 'owner_occupant';
+  const isPG = (tenant as any)?.units?.buildings?.building_type === 'pg';
   const subtitle = tenant
-    ? `${isOwner ? '👑 ' : '👤 '}${tenant.full_name}  ·  ${(tenant as any).units?.buildings?.name ?? ''} ${(tenant as any).units?.unit_number ?? ''}`
+    ? `${isOwner ? '👑 ' : '👤 '}${tenant.full_name}  ·  ${(tenant as any).units?.buildings?.name ?? ''} ${formatUnitBed((tenant as any).units?.unit_number, (tenant as any).bed_number, (tenant as any).units?.buildings?.building_type, (tenant as any).units?.bed_labels)}`
     : 'Loading…';
 
   return (
@@ -136,6 +156,7 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
       />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <DatePickerField
+          compact
           label="Payment Month"
           required
           value={paymentMonth}
@@ -144,6 +165,7 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
 
         {!isOwner && (
           <FormField
+            compact
             label="Base Rent Due (₹)"
             required
             placeholder="Amount due"
@@ -153,32 +175,47 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
           />
         )}
 
-        <FormField
-          label="Society Maintenance Charges (₹)"
-          placeholder="0"
-          keyboardType="decimal-pad"
-          value={maintenanceCharge}
-          onChangeText={setMaintenanceCharge}
-        />
+        {/* PG: only "Other Charges/Dues". Maintenance and electricity apply to the other property types. */}
+        {(!isPG || parseFloat(maintenanceCharge) > 0 || parseFloat(electricity) > 0) && (
+          <View style={styles.row}>
+            <View style={styles.half}>
+              <FormField
+                compact
+                label="Maintenance Charges (₹)"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                value={maintenanceCharge}
+                onChangeText={setMaintenanceCharge}
+              />
+            </View>
+            <View style={styles.half}>
+              <FormField
+                compact
+                label="Electricity Charges (₹)"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                value={electricity}
+                onChangeText={setElectricity}
+              />
+            </View>
+          </View>
+        )}
+
+        {/* Water is no longer billed; only shown when an older payment already has an amount. */}
+        {parseFloat(water) > 0 && (
+          <FormField
+            compact
+            label="Water (₹) — older entry"
+            placeholder="0"
+            keyboardType="decimal-pad"
+            value={water}
+            onChangeText={setWater}
+          />
+        )}
 
         <FormField
-          label="Electricity Charges (₹)"
-          placeholder="0"
-          keyboardType="decimal-pad"
-          value={electricity}
-          onChangeText={setElectricity}
-        />
-
-        <FormField
-          label="Water / Sinking Fund (₹)"
-          placeholder="0"
-          keyboardType="decimal-pad"
-          value={water}
-          onChangeText={setWater}
-        />
-
-        <FormField
-          label="Other Dues / Parking (₹)"
+          compact
+          label="Other Charges/Dues (₹)"
           placeholder="0"
           keyboardType="decimal-pad"
           value={otherCharges}
@@ -186,15 +223,16 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
         />
         {parseFloat(otherCharges) > 0 && (
           <FormField
+            compact
             label="Other Charges Label"
-            placeholder="e.g. Club House, Festival Contribution, Parking"
+            placeholder="e.g. Parking, Club House, Festival Contribution"
             value={otherLabel}
             onChangeText={setOtherLabel}
           />
         )}
 
         {/* Total bill summary */}
-        <Card>
+        <Card style={styles.card}>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>Total Bill / Total Dues</Text>
             <Text style={styles.billValue}>{formatCurrency(rentTotal)}</Text>
@@ -206,29 +244,37 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
           <Text style={styles.sectionTitle}>💰 Payment Received</Text>
         </View>
 
-        <FormField
-          label="Amount Paid Now (₹)"
-          required
-          placeholder="Amount collected"
-          keyboardType="decimal-pad"
-          value={amountPaid}
-          onChangeText={setAmountPaid}
-        />
-        <FormField
-          label="Advance / Buffer Paid (₹)"
-          placeholder="0  — extra amount collected in advance"
-          keyboardType="decimal-pad"
-          value={advancePaid}
-          onChangeText={setAdvancePaid}
-        />
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <FormField
+              compact
+              label="Amount Paid Now (₹)"
+              required
+              placeholder="Amount collected"
+              keyboardType="decimal-pad"
+              value={amountPaid}
+              onChangeText={setAmountPaid}
+            />
+          </View>
+          <View style={styles.half}>
+            <FormField
+              compact
+              label="Advance Paid (₹)"
+              placeholder="0"
+              keyboardType="decimal-pad"
+              value={advancePaid}
+              onChangeText={setAdvancePaid}
+            />
+          </View>
+        </View>
 
         {/* Running balance */}
-        <Card>
+        <Card style={styles.card}>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>Total Received</Text>
             <Text style={[styles.billValue, { color: COLORS.success }]}>{formatCurrency(totalPaying)}</Text>
           </View>
-          <View style={[styles.billRow, { marginTop: 6 }]}>
+          <View style={[styles.billRow, { marginTop: 4 }]}>
             <Text style={styles.billLabel}>Balance Outstanding</Text>
             <Text style={[styles.billValue, { color: balance > 0 ? '#D97706' : COLORS.success }]}>
               {balance > 0 ? formatCurrency(balance) : '✓ Fully Paid'}
@@ -236,11 +282,11 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
           </View>
         </Card>
 
-        <SelectField label="Payment Mode" options={[...PAYMENT_MODES]} value={paymentMode} onChange={setPaymentMode} />
-        <DatePickerField label="Payment Date" value={paymentDate} onChange={setPaymentDate} />
-        <FormField label="Notes" placeholder="Optional notes e.g. Transaction ID / Cheque No." multiline numberOfLines={2} value={notes} onChangeText={setNotes} />
+        <SelectField compact label="Payment Mode" options={[...PAYMENT_MODES]} value={paymentMode} onChange={setPaymentMode} />
+        <DatePickerField compact label="Payment Date" value={paymentDate} onChange={setPaymentDate} />
+        <FormField compact label="Notes" placeholder="Optional notes e.g. Transaction ID / Cheque No." multiline numberOfLines={2} value={notes} onChangeText={setNotes} />
 
-        <Button title="💾 Save & Generate Receipt" onPress={save} loading={loading} style={{ marginTop: 16 }} />
+        <Button title="💾 Save & Generate Receipt" onPress={save} loading={loading} style={{ marginTop: 6 }} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -248,16 +294,20 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: COLORS.white },
-  container: { padding: 20, paddingBottom: 160 },
+  container: { padding: 14, paddingBottom: 120 },
+  row: { flexDirection: 'row', gap: 10 },
+  half: { flex: 1 },
+  // Card has its own side margins; the page already has padding, so drop them here.
+  card: { marginHorizontal: 0, marginVertical: 0, marginBottom: 10, padding: 12 },
   sectionHeader: {
     backgroundColor: COLORS.bg,
     borderRadius: 8,
-    padding: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     marginBottom: 8,
-    marginTop: 4,
   },
   sectionTitle: { fontSize: 13, fontWeight: '700', color: COLORS.text },
   billRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   billLabel: { fontSize: 13, color: COLORS.muted },
-  billValue: { fontSize: 20, fontWeight: '700', color: COLORS.text },
+  billValue: { fontSize: 18, fontWeight: '700', color: COLORS.text },
 });

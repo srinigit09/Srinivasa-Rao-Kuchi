@@ -11,7 +11,7 @@ import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
 import { COLORS } from '../../constants';
-import { formatCurrency, formatDate } from '../../utils';
+import { formatCurrency, formatDate, formatUnitBed } from '../../utils';
 import Card from '../../components/common/Card';
 
 type Props = {
@@ -32,7 +32,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     supabase.from('tenants')
-      .select('*, units(unit_number, buildings(name))')
+      .select('*, units(unit_number, bed_labels, buildings(name, building_type))')
       .eq('id', tenantId).single()
       .then(({ data }) => {
         if (data) {
@@ -178,7 +178,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
         <Card title="Tenant">
           <Text style={styles.tenantName}>{tenant.full_name}</Text>
           <Text style={styles.tenantMeta}>
-            {tenant.units?.buildings?.name} · {tenant.units?.unit_number}
+            {tenant.units?.buildings?.name} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
           </Text>
           <Text style={styles.tenantMeta}>Move-in: {formatDate(tenant.move_in_date)}</Text>
         </Card>

@@ -11,6 +11,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { AuthStackParamList } from '../../navigation/RootNavigator';
 import { supabase } from '../../lib/supabase';
 import { callAuthFunction } from '../../lib/authFunctions';
+import { useAuth } from '../../context/AuthContext';
+import { BIOMETRIC_KEY } from '../../lib/appLock';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import { COLORS } from '../../constants';
@@ -32,7 +34,6 @@ import { showAlert } from '../../utils';
 
 const PHONE_RE      = /^[6-9]\d{9}$/;
 const EMAIL_RE      = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const BIOMETRIC_KEY = 'rentease_biometric_enabled';
 
 type LoginMethod = 'phone' | 'email';
 
@@ -49,6 +50,8 @@ type Props = { navigation: NativeStackNavigationProp<AuthStackParamList, 'Login'
 
 export default function LoginScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  const { session, unlock, fullSignOut } = useAuth();
+
 
   const [mode,         setMode]         = useState<LoginMethod>('email');   // set by the admin
   const [adminEntry,   setAdminEntry]   = useState(false);                  // long-press on the logo
@@ -88,16 +91,19 @@ export default function LoginScreen({ navigation }: Props) {
     } catch { /* ignore */ }
   };
 
+  // Logging out with fingerprint login on only locks the app (the session is kept), so a
+  // successful fingerprint just unlocks it. If the saved session is no longer valid (e.g. the
+  // admin signed in somewhere else) getSession() can't refresh it and the user logs in with OTP.
   const handleBiometricAuth = async () => {
     try {
       const res = await LocalAuthentication.authenticateAsync({
         promptMessage: 'Unlock RentEase with Biometrics',
         fallbackLabel: 'Use Email / Phone',
       });
-      if (res.success) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.user) showAlert('Session Expired', 'Please log in again.');
-      }
+      if (!res.success) return;
+      const { data: { session: saved } } = await supabase.auth.getSession();
+      if (saved?.user) unlock();
+      else showAlert('Session Expired', 'Please log in with an OTP once. Fingerprint login works again after that.');
     } catch (e: any) { showAlert('Biometric Error', e.message); }
   };
 
@@ -140,11 +146,17 @@ export default function LoginScreen({ navigation }: Props) {
     );
   }
 
-  const biometricButton = hasBiometrics ? (
-    <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
-      <Ionicons name="finger-print" size={24} color={COLORS.primary} />
-      <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
-    </TouchableOpacity>
+  // Only offered while a saved session exists to unlock.
+  const biometricButton = hasBiometrics && session ? (
+    <View>
+      <TouchableOpacity style={styles.biometricBtn} onPress={handleBiometricAuth}>
+        <Ionicons name="finger-print" size={24} color={COLORS.primary} />
+        <Text style={styles.biometricText}>Login with Fingerprint / FaceID</Text>
+      </TouchableOpacity>
+      <TouchableOpacity style={styles.switchBtn} onPress={fullSignOut}>
+        <Text style={styles.switchText}>Sign out completely</Text>
+      </TouchableOpacity>
+    </View>
   ) : null;
 
   return (

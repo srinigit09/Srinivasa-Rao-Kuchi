@@ -20,6 +20,9 @@ import SubscriptionBanner from '../../components/common/SubscriptionBanner';
 import { SubscribeLink } from '../../components/common/SubscribeGuard';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { BuildingType } from '../../types';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow } from '../../components/common/DropdownHelpers';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
 
@@ -141,13 +144,10 @@ export default function DashboardScreen({ navigation }: Props) {
     setLoading(false);
   }, [user]);
 
-  // useFocusEffect deps: only [load]. Removing `data` from deps means the cleanup
-  // (which used to call setDropdownOpen(false)) no longer fires mid-load.
-  useFocusEffect(useCallback(() => {
-    load();
-    // Intentionally no cleanup — closing the dropdown on blur was causing it
-    // to snap shut whenever a data refresh completed while it was open.
-  }, [load]));
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Close the dropdown when the screen is left (tab switch / another screen opened). The hook only
+  // fires on blur, so a data refresh while the dropdown is open does not snap it shut.
+  useCloseOnBlur(() => setDropdownOpen(false));
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
   // "Validity ending soon" alert: from 7 days before expiry, at most twice a day.
@@ -185,12 +185,16 @@ export default function DashboardScreen({ navigation }: Props) {
     ? filteredUnits.reduce((sum, u) => sum + (u.total_beds || 1), 0)
     : filteredUnits.length;
 
-  // Occupied = all active tenants MINUS those on notice period
-  const displayOccupied = isPGBuilding
-    ? buildingTenants.length - noticePeriodTenants.length
-    : filteredUnits.filter(u => !u.is_vacant).length - noticePeriodTenants.length;
+  // Counted from the active residents themselves (not the units' is_vacant flag, which can lag
+  // behind after deletes or edits): a PG bed is taken per resident, any other unit per occupied unit.
+  const takenCount = isPGBuilding
+    ? buildingTenants.length
+    : new Set(buildingTenants.map(t => t.unit_id)).size;
 
-  const displayVacant = Math.max(0, displayUnits - displayOccupied - noticePeriodTenants.length);
+  // Occupied = taken MINUS those on notice period (shown in their own card)
+  const displayOccupied = takenCount - noticePeriodTenants.length;
+
+  const displayVacant = Math.max(0, displayUnits - takenCount);
 
   const now = new Date();
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -200,7 +204,8 @@ export default function DashboardScreen({ navigation }: Props) {
     return bid === selectedBuildingId;
   });
 
-  const thisMonthPayments = filteredPayments.filter(p => p.payment_month === thisMonth);
+  // Compare year-month only, so a payment dated any day of this month still counts.
+  const thisMonthPayments = filteredPayments.filter(p => p.payment_month?.substring(0, 7) === thisMonth.substring(0, 7));
   // Collected this month includes all payments (including moved-out tenants)
   const collectedThisMonth = thisMonthPayments.reduce((s, p) => s + (p.amount_paid ?? 0) + (p.advance_paid ?? 0), 0);
   // Outstanding only for active tenants (exclude moved-out tenants from pending)
@@ -235,8 +240,11 @@ export default function DashboardScreen({ navigation }: Props) {
     <View style={{ flex: 1, backgroundColor: COLORS.primaryDark }}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.primaryDark} />
 
+      {/* Tap anywhere outside the open dropdown to close it */}
+      <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
+
       {/* ── Blue Header ── */}
-      <View style={[styles.headerPanel, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.headerPanel, { paddingTop: insets.top + 8, zIndex: DROPDOWN_Z }]}>
         <View style={styles.appNameRow}>
           <View style={styles.appIconCircle}>
             <Ionicons name="business" size={16} color={COLORS.primaryDark} />
@@ -275,7 +283,7 @@ export default function DashboardScreen({ navigation }: Props) {
                 </Text>
               )}
             </View>
-            <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color="rgba(255,255,255,0.8)" />
+            <Ionicons name={dropdownArrow(dropdownOpen, (data?.buildings ?? []).length > 0)} size={16} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
 
           {/* List — appears inside the same box below the trigger row */}
@@ -309,7 +317,7 @@ export default function DashboardScreen({ navigation }: Props) {
 
       {/* ── Quick Actions ── */}
       <View style={styles.quickActionsPanel}>
-        <QuickActionBtn label="Occupants" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
+        <QuickActionBtn label="Residents" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
         <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
         <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly} onPress={() => navigation.navigate('OccupiedTenants', {})} />
         <QuickActionBtn label="Notices" icon="megaphone-outline" onPress={() => navigation.navigate('SocietyNotices' as any, buildingParam)} />

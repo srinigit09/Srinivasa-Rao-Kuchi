@@ -12,8 +12,14 @@ import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Tenant, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
-import { formatDate } from '../../utils';
+import { formatMoveIn, showAlert, openWhatsApp, buildReminderMessage, formatUnitBed } from '../../utils';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import { SelectCheckbox, SelectAllRow, SelectionActionBar, listBottomPad } from '../../components/common/SelectionBar';
+import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteTenants } from '../../lib/bulkDelete';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList>;
@@ -27,7 +33,7 @@ interface BuildingSummary {
 }
 
 export default function TenantsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
 
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
@@ -42,6 +48,9 @@ export default function TenantsScreen({ navigation, route }: Props) {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
+  const guard = useWriteGuard();
 
   const load = useCallback(async (silent = false, forceBuildingId?: string) => {
     if (!user) return;
@@ -76,7 +85,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
 
     const { data } = await supabase
       .from('tenants')
-      .select(`*, units(unit_number, rent_per_bed, building_id, buildings(name, building_type))`)
+      .select(`*, units(unit_number, bed_labels, rent_per_bed, monthly_maintenance, building_id, buildings(name, building_type, monthly_maintenance_charge))`)
       .eq('owner_id', user.id)
       .eq('is_active', true)
       .order('full_name');
@@ -87,7 +96,10 @@ export default function TenantsScreen({ navigation, route }: Props) {
       building_name: t.units?.buildings?.name ?? '—',
       building_id: t.units?.building_id,
       building_type: t.units?.buildings?.building_type,
+      bed_labels: t.units?.bed_labels,
       rent_per_bed: t.units?.rent_per_bed,
+      monthly_maintenance: t.units?.monthly_maintenance,
+      building_maintenance: t.units?.buildings?.monthly_maintenance_charge,
     }));
 
     if (activeBuildingId) {
@@ -134,10 +146,92 @@ export default function TenantsScreen({ navigation, route }: Props) {
     } else {
       load();
     }
-    return () => setDropdownOpen(false);
   }, [load, route.params]));
+  // Leaving the screen closes the dropdown and ends selection mode
+  useCloseOnBlur(() => { setDropdownOpen(false); multi.clear(); });
 
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+
+  const confirmDelete = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} resident${ids.length > 1 ? 's' : ''}?`,
+      'Their payment records are deleted too, and their units are freed. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteTenants(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load(true);
+          },
+        },
+      ],
+    );
+  };
+
+  // Delete a single resident from its card
+  const deleteOne = (item: { id: string; full_name: string }) => guard(() => {
+    showAlert(
+      `Delete ${item.full_name}?`,
+      'Their payment records are deleted too, and their unit is freed. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            const err = await deleteTenants([item.id]);
+            if (err) { showAlert('Error', err); return; }
+            load(true);
+          },
+        },
+      ],
+    );
+  });
+
+
+  // WhatsApp rent / maintenance reminder for one resident
+  const sendReminder = (t: any) => {
+    const now = new Date();
+    const due = t.resident_type === 'owner_occupant'
+      ? (t.monthly_maintenance ?? t.building_maintenance ?? 0)
+      : (t.rent_override ?? t.rent_per_bed ?? 0);
+    openWhatsApp(t.phone, buildReminderMessage({
+      tenantName: t.full_name,
+      buildingName: t.building_name ?? '',
+      unitNumber: t.unit_number ?? '',
+      month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
+      amountDue: due,
+      upiId: profile?.upi_id ?? undefined,
+    }));
+  };
+
+  const selectedIds = Array.from(multi.selected);
+
+  // One ticked: open that reminder. Several: WhatsApp can only open one chat at a time,
+  // so step through them with a "Next" prompt.
+  const remindSelected = () => {
+    const list = filtered.filter(t => multi.selected.has(t.id));
+    const step = (i: number) => {
+      sendReminder(list[i]);
+      if (i + 1 < list.length) {
+        showAlert(
+          `Reminder opened for ${list[i].full_name}`,
+          `Next: ${list[i + 1].full_name} (${i + 2} of ${list.length})`,
+          [
+            { text: 'Stop', style: 'cancel' },
+            { text: 'Next', onPress: () => step(i + 1) },
+          ],
+        );
+      }
+    };
+    if (list.length > 0) step(0);
+  };
 
   const handleSearch = (q: string) => {
     setSearch(q);
@@ -163,18 +257,19 @@ export default function TenantsScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
+      <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
-        title="Residents & Occupants"
+        title="Residents"
         subtitle={bannerSubtitle}
         onBack={() => navigation.navigate('Tabs' as any)}
       />
 
       {/* Property selector — single box, expands in-place */}
-      <View style={styles.dropdownBox}>
-        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => setDropdownOpen(v => !v)} activeOpacity={0.8}>
+      <View style={[styles.dropdownBox, { zIndex: DROPDOWN_Z }]}>
+        <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setDropdownOpen(v => !v); }} activeOpacity={0.8}>
           <Ionicons name="business" size={16} color={COLORS.primary} />
-          <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+          <PropertyLabel name={dropdownLabel} type={selectedBuilding?.building_type} nameStyle={styles.dropdownLabel} />
+          <Ionicons name={dropdownArrow(dropdownOpen, buildings.length > 0)} size={16} color={COLORS.muted} />
         </TouchableOpacity>
         {dropdownOpen && (
           <View style={styles.dropdownList}>
@@ -185,9 +280,11 @@ export default function TenantsScreen({ navigation, route }: Props) {
                 onPress={() => handleBuildingSelect(b.id)}
               >
                 <Ionicons name="business-outline" size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
-                <Text style={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}>
-                  {b.name}
-                </Text>
+                <PropertyLabel
+                  name={b.name}
+                  type={b.building_type}
+                  nameStyle={[styles.dropdownListItemText, selectedBuildingId === b.id && styles.dropdownListItemTextActive]}
+                />
                 {selectedBuildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}
@@ -235,7 +332,8 @@ export default function TenantsScreen({ navigation, route }: Props) {
         data={filtered}
         keyExtractor={t => t.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
           <View>
             <View style={styles.searchRow}>
@@ -260,6 +358,12 @@ export default function TenantsScreen({ navigation, route }: Props) {
               <Ionicons name="person-add" size={18} color={COLORS.primary} />
               <Text style={styles.addText}>Add New Resident / Tenant</Text>
             </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={filtered.length}
+              onSelectAll={() => multi.selectAll(filtered.map(t => t.id))}
+              onClear={multi.clear}
+            />
           </View>
         }
         ListEmptyComponent={loading ? null : (
@@ -272,35 +376,66 @@ export default function TenantsScreen({ navigation, route }: Props) {
         renderItem={({ item }) => {
           const isOwner = item.resident_type === 'owner_occupant';
           const isGuest = item.resident_type === 'guest';
+          const isSelected = multi.selected.has(item.id);
           return (
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() => navigation.navigate('TenantProfile', { tenantId: item.id })}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.avatar, isOwner ? styles.avatarOwner : isGuest ? styles.avatarGuest : null]}>
-                <Text style={[styles.avatarText, isOwner ? styles.avatarTextOwner : isGuest ? styles.avatarTextGuest : null]}>
-                  {item.full_name ? item.full_name[0].toUpperCase() : 'U'}
-                </Text>
-              </View>
-              <View style={styles.cardBody}>
-                <View style={styles.nameRow}>
-                  <Text style={styles.name}>{item.full_name}</Text>
-                  <View style={[styles.typeBadge, isOwner ? styles.ownerBadge : isGuest ? styles.guestBadge : styles.tenantBadge]}>
-                    <Text style={isOwner ? styles.ownerBadgeText : isGuest ? styles.guestBadgeText : styles.tenantBadgeText}>
-                      {isOwner ? '👑 Owner' : isGuest ? '🏖️ Guest' : 'Tenant'}
+            <View style={[styles.card, isSelected && styles.cardSelected]}>
+              {/* Tapping the resident opens the resident's details */}
+              <View style={styles.cardTop}>
+                <TouchableOpacity
+                  style={styles.cardMain}
+                  onPress={() => navigation.navigate('TenantProfile', { tenantId: item.id })}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.avatar, isOwner ? styles.avatarOwner : isGuest ? styles.avatarGuest : null]}>
+                    <Text style={[styles.avatarText, isOwner ? styles.avatarTextOwner : isGuest ? styles.avatarTextGuest : null]}>
+                      {item.full_name ? item.full_name[0].toUpperCase() : 'U'}
                     </Text>
                   </View>
+                  <View style={styles.cardBody}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.name}>{item.full_name}</Text>
+                      <View style={[styles.typeBadge, isOwner ? styles.ownerBadge : isGuest ? styles.guestBadge : styles.tenantBadge]}>
+                        <Text style={isOwner ? styles.ownerBadgeText : isGuest ? styles.guestBadgeText : styles.tenantBadgeText}>
+                          {isOwner ? '👑 Owner' : isGuest ? '🏖️ Guest' : 'Tenant'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.meta}>
+                      📍 {item.building_name} · Unit {formatUnitBed(item.unit_number, item.bed_number, item.building_type, (item as any).bed_labels)}
+                    </Text>
+                    <Text style={styles.meta}>📞 {item.phone} · {formatMoveIn(item.move_in_date)}</Text>
+                  </View>
+                </TouchableOpacity>
+                <View style={styles.cardActions}>
+                  <TouchableOpacity
+                    style={styles.iconBtn}
+                    onPress={() => guard(() => navigation.navigate('EditTenant', { tenantId: item.id }))}
+                    hitSlop={4}
+                  >
+                    <Ionicons name="pencil-outline" size={18} color={COLORS.primary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.iconBtn} onPress={() => deleteOne(item)} hitSlop={4}>
+                    <Ionicons name="trash-outline" size={18} color={COLORS.danger} />
+                  </TouchableOpacity>
+                  <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
                 </View>
-                <Text style={styles.meta}>📍 {item.building_name} · Unit {item.unit_number}</Text>
-                <Text style={styles.meta}>📞 {item.phone} · Active since {formatDate(item.move_in_date)}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
-            </TouchableOpacity>
+
+            </View>
           );
         }}
       />
 
+      <SelectionActionBar
+        count={multi.count}
+        busy={deleting}
+        onDelete={() => guard(confirmDelete)}
+        actions={[
+          { key: 'history', icon: 'time-outline', label: 'History', disabled: multi.count !== 1, onPress: () => navigation.navigate('PaymentHistory', { tenantId: selectedIds[0] }) },
+          { key: 'reminder', icon: 'logo-whatsapp', label: 'Reminder', color: '#25D366', onPress: remindSelected },
+          { key: 'moveout', icon: 'exit-outline', label: 'Move Out', color: COLORS.danger, disabled: multi.count !== 1, onPress: () => guard(() => navigation.navigate('MoveOut', { tenantId: selectedIds[0] })) },
+        ]}
+      />
     </View>
   );
 }
@@ -358,10 +493,12 @@ const styles = StyleSheet.create({
   },
   addText: { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
   card: {
-    backgroundColor: COLORS.white, borderRadius: 12, padding: 14,
-    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: COLORS.white, borderRadius: 12, padding: 12,
     borderWidth: 1, borderColor: COLORS.border,
   },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardSelected: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   avatar: {
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: COLORS.primaryLight, alignItems: 'center', justifyContent: 'center',
@@ -372,6 +509,8 @@ const styles = StyleSheet.create({
   avatarText: { fontSize: 18, fontWeight: '700', color: COLORS.primary },
   avatarTextOwner: { color: '#B45309' },
   cardBody: { flex: 1 },
+  cardActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconBtn: { padding: 8, borderRadius: 8, backgroundColor: COLORS.surface },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   name: { fontSize: 15, fontWeight: '700', color: COLORS.text },
   typeBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },

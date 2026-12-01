@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, RefreshControl, Linking,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,6 +13,11 @@ import { ServiceVendor, MaintenanceCategory } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { showAlert } from '../../utils';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteVendors } from '../../lib/bulkDelete';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -25,6 +30,8 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
 
   const [vendors, setVendors] = useState<ServiceVendor[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -37,17 +44,42 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useCloseOnBlur(() => multi.clear());
+
+  const confirmDeleteSelected = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} contact${ids.length > 1 ? 's' : ''}?`,
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteVendors(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load();
+          },
+        },
+      ],
+    );
+  };
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const deleteVendor = (id: string) => guard(() => confirmDeleteVendor(id));
   const confirmDeleteVendor = async (id: string) => {
-    Alert.alert('Remove Vendor', 'Are you sure you want to delete this vendor contact?', [
+    showAlert('Remove Vendor', 'Are you sure you want to delete this vendor contact?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await supabase.from('service_vendors').delete().eq('id', id);
+          const { error } = await supabase.from('service_vendors').delete().eq('id', id);
+          if (error) { showAlert('Error', error.message); return; }
           load();
         },
       },
@@ -70,15 +102,24 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
         data={vendors}
         keyExtractor={item => item.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
-          <TouchableOpacity
-            style={styles.addBtn}
-            onPress={() => navigation.navigate('AddEditVendor' as any, {})}
-          >
-            <Ionicons name="person-add" size={18} color={COLORS.primary} />
-            <Text style={styles.addText}>Add New Technician / Vendor</Text>
-          </TouchableOpacity>
+          <View>
+            <TouchableOpacity
+              style={styles.addBtn}
+              onPress={() => navigation.navigate('AddEditVendor' as any, {})}
+            >
+              <Ionicons name="person-add" size={18} color={COLORS.primary} />
+              <Text style={styles.addText}>Add New Technician / Vendor</Text>
+            </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={vendors.length}
+              onSelectAll={() => multi.selectAll(vendors.map(v => v.id))}
+              onClear={multi.clear}
+            />
+          </View>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -88,7 +129,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
           </View>
         }
         renderItem={({ item }) => (
-          <View style={styles.card}>
+          <View style={[styles.card, multi.selected.has(item.id) && styles.cardSelected]}>
             <View style={styles.cardLeft}>
               <View style={styles.nameRow}>
                 <Text style={styles.vendorName}>{item.name}</Text>
@@ -120,10 +161,13 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
               >
                 <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
               </TouchableOpacity>
+              <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
             </View>
           </View>
         )}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDeleteSelected)} busy={deleting} />
     </View>
   );
 }
@@ -177,6 +221,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cardSelected: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   iconBtn: {
     padding: 6,
     borderRadius: 8,

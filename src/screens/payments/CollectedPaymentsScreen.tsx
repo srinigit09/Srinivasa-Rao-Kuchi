@@ -9,7 +9,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../constants';
 import { Payment } from '../../types';
-import { formatCurrency, formatDate, formatMonth } from '../../utils';
+import { formatCurrency, formatDate, formatMonth, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -28,13 +28,16 @@ export default function CollectedPaymentsScreen({ navigation, route }: Props) {
     if (!user) return;
     const now = new Date();
     const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const nextMonth = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`;
 
     let query = supabase
       .from('payments')
-      .select('*, tenants(full_name, units(unit_number, building_id, buildings(name)))')
+      .select('*, tenants(full_name, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
       .eq('owner_id', user.id)
-      .eq('payment_month', thisMonth)
-      .gt('amount_paid', 0)
+      .gte('payment_month', thisMonth)
+      .lt('payment_month', nextMonth)
+      .or('amount_paid.gt.0,advance_paid.gt.0')
       .order('payment_date', { ascending: false });
 
     const { data } = await query;
@@ -42,7 +45,7 @@ export default function CollectedPaymentsScreen({ navigation, route }: Props) {
     let rows = (data ?? []).map((x: any) => ({
       ...x,
       tenant_name: x.tenants?.full_name,
-      unit_number: x.tenants?.units?.unit_number,
+      unit_number: formatUnitBed(x.tenants?.units?.unit_number, x.tenants?.bed_number, x.tenants?.units?.buildings?.building_type, x.tenants?.units?.bed_labels),
       building_name: x.tenants?.units?.buildings?.name,
       _building_id: x.tenants?.units?.building_id,
     })) as (Payment & { _building_id?: string })[];

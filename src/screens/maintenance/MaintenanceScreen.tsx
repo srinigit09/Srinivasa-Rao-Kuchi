@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,6 +13,11 @@ import { MaintenanceRequest, MaintenanceStatus } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { showAlert } from '../../utils';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteMaintenanceRequests } from '../../lib/bulkDelete';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -37,6 +42,8 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
   const [selectedStatus, setSelectedStatus] = useState<MaintenanceStatus | 'All'>('All');
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -61,17 +68,42 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
   }, [user, filterBuildingId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useCloseOnBlur(() => multi.clear());
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+
+  const confirmDeleteSelected = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} request${ids.length > 1 ? 's' : ''}?`,
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteMaintenanceRequests(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load();
+          },
+        },
+      ],
+    );
+  };
 
   const deleteRequest = (id: string) => guard(() => confirmDeleteRequest(id));
   const confirmDeleteRequest = async (id: string) => {
-    Alert.alert('Delete Request', 'Are you sure you want to remove this service request?', [
+    showAlert('Delete Request', 'Are you sure you want to remove this service request?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await supabase.from('maintenance_requests').delete().eq('id', id);
+          const { error } = await supabase.from('maintenance_requests').delete().eq('id', id);
+          if (error) { showAlert('Error', error.message); return; }
           load();
         },
       },
@@ -146,7 +178,16 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
         data={filtered}
         keyExtractor={item => item.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
+        ListHeaderComponent={
+          <SelectAllRow
+            count={multi.count}
+            total={filtered.length}
+            onSelectAll={() => multi.selectAll(filtered.map(r => r.id))}
+            onClear={multi.clear}
+          />
+        }
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🛠️</Text>
@@ -161,7 +202,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
 
           return (
             <TouchableOpacity
-              style={styles.card}
+              style={[styles.card, multi.selected.has(item.id) && styles.cardSelected]}
               onPress={() => navigation.navigate('AddEditMaintenanceRequest' as any, { requestId: item.id })}
               activeOpacity={0.8}
             >
@@ -213,14 +254,19 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
                 <Text style={styles.dateText}>
                   Reported: {new Date(item.created_at).toLocaleDateString()}
                 </Text>
-                <TouchableOpacity onPress={() => deleteRequest(item.id)} style={styles.deleteBtn}>
-                  <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
-                </TouchableOpacity>
+                <View style={styles.footerActions}>
+                  <TouchableOpacity onPress={() => deleteRequest(item.id)} style={styles.deleteBtn}>
+                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                  </TouchableOpacity>
+                  <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
+                </View>
               </View>
             </TouchableOpacity>
           );
         }}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDeleteSelected)} busy={deleting} />
     </View>
   );
 }
@@ -326,6 +372,8 @@ const styles = StyleSheet.create({
   },
   dateText: { fontSize: 11, color: COLORS.muted },
   deleteBtn: { padding: 4 },
+  footerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  cardSelected: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 20 },
   emptyIcon: { fontSize: 44, marginBottom: 12 },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, marginBottom: 6 },

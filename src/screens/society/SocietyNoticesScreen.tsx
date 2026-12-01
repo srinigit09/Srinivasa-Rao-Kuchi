@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,6 +13,11 @@ import { SocietyNotice } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { showAlert } from '../../utils';
+import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
+import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { deleteNotices } from '../../lib/bulkDelete';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, any>;
@@ -28,6 +33,8 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
 
   const [notices, setNotices] = useState<SocietyNotice[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const multi = useMultiSelect();
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -50,17 +57,42 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
   }, [user, filterBuildingId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useCloseOnBlur(() => multi.clear());
+
+  const confirmDeleteSelected = () => {
+    const ids = Array.from(multi.selected);
+    if (ids.length === 0) return;
+    showAlert(
+      `Delete ${ids.length} notice${ids.length > 1 ? 's' : ''}?`,
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            const err = await deleteNotices(ids);
+            setDeleting(false);
+            if (err) { showAlert('Error', err); return; }
+            multi.clear();
+            load();
+          },
+        },
+      ],
+    );
+  };
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const deleteNotice = (id: string) => guard(() => confirmDeleteNotice(id));
   const confirmDeleteNotice = async (id: string) => {
-    Alert.alert('Delete Notice', 'Are you sure you want to remove this announcement?', [
+    showAlert('Delete Notice', 'Are you sure you want to remove this announcement?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await supabase.from('society_notices').delete().eq('id', id);
+          const { error } = await supabase.from('society_notices').delete().eq('id', id);
+          if (error) { showAlert('Error', error.message); return; }
           load();
         },
       },
@@ -85,15 +117,24 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
         data={notices}
         keyExtractor={item => item.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
+        extraData={multi.selected}
         ListHeaderComponent={
-          <TouchableOpacity
-            style={styles.addBtn}
-            onPress={() => navigation.navigate('AddEditNotice' as any, { buildingId: filterBuildingId })}
-          >
-            <Ionicons name="megaphone" size={18} color={COLORS.secondary} />
-            <Text style={styles.addText}>Post New Society Notice / Circular</Text>
-          </TouchableOpacity>
+          <View>
+            <TouchableOpacity
+              style={styles.addBtn}
+              onPress={() => navigation.navigate('AddEditNotice' as any, { buildingId: filterBuildingId })}
+            >
+              <Ionicons name="megaphone" size={18} color={COLORS.secondary} />
+              <Text style={styles.addText}>Post New Society Notice / Circular</Text>
+            </TouchableOpacity>
+            <SelectAllRow
+              count={multi.count}
+              total={notices.length}
+              onSelectAll={() => multi.selectAll(notices.map(n => n.id))}
+              onClear={multi.clear}
+            />
+          </View>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -105,7 +146,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
         renderItem={({ item }) => {
           const pColor = getPriorityColor(item.priority);
           return (
-            <View style={styles.card}>
+            <View style={[styles.card, multi.selected.has(item.id) && styles.cardSelected]}>
               <View style={styles.cardHeader}>
                 <View style={styles.categoryBadge}>
                   <Text style={styles.categoryText}>{item.category}</Text>
@@ -127,14 +168,19 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
                   Published: {new Date(item.publish_date).toLocaleDateString()}
                   {item.expiry_date ? ` · Valid till: ${new Date(item.expiry_date).toLocaleDateString()}` : ''}
                 </Text>
-                <TouchableOpacity onPress={() => deleteNotice(item.id)} style={styles.deleteBtn}>
-                  <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
-                </TouchableOpacity>
+                <View style={styles.footerActions}>
+                  <TouchableOpacity onPress={() => deleteNotice(item.id)} style={styles.deleteBtn}>
+                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                  </TouchableOpacity>
+                  <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
+                </View>
               </View>
             </View>
           );
         }}
       />
+
+      <DeleteButton count={multi.count} onPress={() => guard(confirmDeleteSelected)} busy={deleting} />
     </View>
   );
 }
@@ -192,6 +238,8 @@ const styles = StyleSheet.create({
   },
   dateText: { fontSize: 11, color: COLORS.muted },
   deleteBtn: { padding: 4 },
+  footerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  cardSelected: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 20 },
   emptyIcon: { fontSize: 44, marginBottom: 12 },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, marginBottom: 6 },

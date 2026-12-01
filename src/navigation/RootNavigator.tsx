@@ -9,6 +9,7 @@ import { COLORS } from '../constants';
 import { BuildingType } from '../types';
 import { usePhonePrompt } from '../hooks/usePhonePrompt';
 import { withWriteAccess } from '../components/common/SubscribeGuard';
+import HomeButton from '../components/common/HomeButton';
 
 // Auth
 import LoginScreen from '../screens/auth/LoginScreen';
@@ -22,8 +23,6 @@ import AddEditBuildingScreen from '../screens/buildings/AddEditBuildingScreen';
 import BuildingDetailScreen from '../screens/buildings/BuildingDetailScreen';
 import AddEditUnitScreen from '../screens/units/AddEditUnitScreen';
 import TenantsScreen from '../screens/tenants/TenantsScreen';
-import AddTenantStep1Screen from '../screens/tenants/AddTenantStep1Screen';
-import AddTenantStep2Screen from '../screens/tenants/AddTenantStep2Screen';
 import AddTenantStep3Screen from '../screens/tenants/AddTenantStep3Screen';
 import TenantProfileScreen from '../screens/tenants/TenantProfileScreen';
 import RecordPaymentScreen from '../screens/payments/RecordPaymentScreen';
@@ -77,9 +76,8 @@ export type AppStackParamList = {
   AddEditBuilding: { buildingId?: string };
   BuildingDetail: { buildingId: string };
   AddEditUnit: { buildingId: string; unitId?: string };
-  AddNewTenant: { preselectedBuildingId?: string } | undefined;
-  AddTenantStep1: { buildingId?: string; unitId?: string } | undefined;
-  AddTenantStep2: { buildingId: string; unitId: string; buildingType: BuildingType };
+  // preselectedUnitId: open with this unit already chosen; saved: bumped after a resident is saved
+  AddNewTenant: { preselectedBuildingId?: string; preselectedUnitId?: string; saved?: number } | undefined;
   AddTenantStep3: { buildingId: string; unitId: string; buildingType: BuildingType; tenantData: Record<string, unknown> };
   TenantProfile: { tenantId: string };
   RecordPayment: { tenantId: string; paymentId?: string };
@@ -123,7 +121,7 @@ const MainTabs = () => {
         headerShown: false,
         tabBarIcon: ({ color, size }) => {
           const icons: Record<string, string> = {
-            Dashboard: 'grid-outline',
+            Dashboard: 'home-outline',
             Buildings: 'business-outline',
             Tenants: 'people-outline',
             MaintenanceTab: 'construct-outline',
@@ -135,7 +133,7 @@ const MainTabs = () => {
         },
       })}
     >
-      <Tab.Screen name="Dashboard" component={DashboardScreen} />
+      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Home' }} />
       <Tab.Screen name="Buildings" component={BuildingsScreen} options={{ title: 'Properties' }} />
       <Tab.Screen name="MaintenanceTab" component={MaintenanceScreen} options={{ title: 'Services' }} />
       <Tab.Screen name="Reports" component={ReportsScreen} />
@@ -156,8 +154,6 @@ const MainTabs = () => {
 const GuardedAddEditBuilding = withWriteAccess(AddEditBuildingScreen);
 const GuardedAddEditUnit = withWriteAccess(AddEditUnitScreen);
 const GuardedAddNewTenant = withWriteAccess(AddNewTenantScreen);
-const GuardedAddTenantStep1 = withWriteAccess(AddTenantStep1Screen);
-const GuardedAddTenantStep2 = withWriteAccess(AddTenantStep2Screen);
 const GuardedAddTenantStep3 = withWriteAccess(AddTenantStep3Screen);
 const GuardedRecordPayment = withWriteAccess(RecordPaymentScreen);
 const GuardedEditTenant = withWriteAccess(EditTenantScreen);
@@ -182,6 +178,7 @@ const AppNavigator = () => (
       headerStyle: { backgroundColor: COLORS.primaryDark },
       headerTintColor: '#FFFFFF',
       headerTitleStyle: { fontWeight: '700', fontSize: 17 },
+      headerRight: () => <HomeButton />,
       contentStyle: { backgroundColor: COLORS.bg },
     }}
   >
@@ -191,9 +188,7 @@ const AppNavigator = () => (
     <AppStack.Screen name="BuildingDetail" component={BuildingDetailScreen} options={{ title: 'Property Details' }} />
     <AppStack.Screen name="AddEditUnit" component={GuardedAddEditUnit} options={{ title: 'Unit / Flat' }} />
     <AppStack.Screen name="AddNewTenant" component={GuardedAddNewTenant} options={{ headerShown: false }} />
-    <AppStack.Screen name="AddTenantStep1" component={GuardedAddTenantStep1} options={{ title: 'Add Occupant (1/3)' }} />
-    <AppStack.Screen name="AddTenantStep2" component={GuardedAddTenantStep2} options={{ title: 'Add Occupant (2/3)' }} />
-    <AppStack.Screen name="AddTenantStep3" component={GuardedAddTenantStep3} options={{ title: 'Add Occupant (3/3)' }} />
+    <AppStack.Screen name="AddTenantStep3" component={GuardedAddTenantStep3} options={{ title: 'Add Resident - Rent & Deposit' }} />
     <AppStack.Screen name="TenantProfile" component={TenantProfileScreen} options={{ title: 'Resident Profile' }} />
     <AppStack.Screen name="RecordPayment" component={GuardedRecordPayment} options={{ headerShown: false }} />
     <AppStack.Screen name="PaymentHistory" component={PaymentHistoryScreen} options={{ title: 'Payment History' }} />
@@ -238,12 +233,12 @@ const VerifyPhoneNavigator = ({ onSkip, skipsLeft }: { onSkip?: () => void; skip
 );
 
 export default function RootNavigator() {
-  const { session, profile, settings, loading } = useAuth();
+  const { session, profile, settings, loading, locked } = useAuth();
   const userId = session?.user?.id;
 
   // The admin switch is on, and this user (never the admin) has no verified number yet.
   const phoneNeeded =
-    !!session && !!profile && settings.requirePhone && profile.role !== 'admin' && !profile.phone_number;
+    !!session && !locked && !!profile && settings.requirePhone && profile.role !== 'admin' && !profile.phone_number;
   const phonePrompt = usePhonePrompt(userId, phoneNeeded);
 
   if (loading || !phonePrompt.ready) {
@@ -256,7 +251,7 @@ export default function RootNavigator() {
 
   return (
     <NavigationContainer>
-      {!session ? <AuthNavigator />
+      {!session || locked ? <AuthNavigator />
         : phonePrompt.mode === 'skippable' ? <VerifyPhoneNavigator onSkip={phonePrompt.skip} skipsLeft={phonePrompt.skipsLeft} />
         : phonePrompt.mode === 'forced' ? <VerifyPhoneNavigator />
         : <AppNavigator />}
