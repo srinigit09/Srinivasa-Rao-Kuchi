@@ -16,7 +16,7 @@ import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 type Props = NativeStackScreenProps<AppStackParamList, 'VacantUnits'>;
 
 export default function VacantUnitsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { buildingId, buildingName } = route.params ?? {};
   const [units, setUnits] = useState<VacantUnit[]>([]);
   const [totalUnitsCount, setTotalUnitsCount] = useState<number>(0);
@@ -30,14 +30,14 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
     let query = supabase
       .from('v_vacant_units')
       .select('*')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('building_name');
     if (buildingId) query = query.eq('building_id', buildingId);
 
     let totalQuery = supabase
       .from('units')
       .select('id', { count: 'exact', head: true })
-      .eq('owner_id', user.id);
+      .eq('owner_id', ownerId);
     if (buildingId) totalQuery = totalQuery.eq('building_id', buildingId);
 
     const [{ data }, { count }] = await Promise.all([query, totalQuery]);

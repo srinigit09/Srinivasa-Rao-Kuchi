@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useSubscription } from '../../hooks/useSubscription';
+import { usePermissions, Permissions } from '../../hooks/usePermissions';
 import { showAlert } from '../../utils';
 import { COLORS } from '../../constants';
 import type { AppStackParamList } from '../../navigation/RootNavigator';
@@ -64,6 +65,35 @@ export function withWriteAccess<P extends object>(Screen: React.ComponentType<P>
     );
   };
   Guarded.displayName = `WithWriteAccess(${Screen.displayName || Screen.name || 'Screen'})`;
+  return Guarded;
+}
+
+/**
+ * Wraps a screen that only some people may open (property / unit editing, reports, team). Anyone
+ * without the permission sees a notice instead. The database enforces the same rule; this is the
+ * app side, so every entry point is covered in one place.
+ */
+export function withPermission<P extends object>(
+  Screen: React.ComponentType<P>,
+  allowed: (p: Permissions) => boolean,
+  what: string,
+): React.ComponentType<P> {
+  const Guarded = (props: P) => {
+    const perms = usePermissions();
+    const navigation = useNavigation<Nav>();
+    if (allowed(perms)) return <Screen {...props} />;
+    return (
+      <View style={styles.blocked}>
+        <Ionicons name="lock-closed-outline" size={44} color={COLORS.warning} />
+        <Text style={styles.blockedTitle}>Not available</Text>
+        <Text style={styles.blockedText}>{what} Please ask the account owner.</Text>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back}>
+          <Text style={styles.backText}>Go back</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+  Guarded.displayName = `WithPermission(${Screen.displayName || Screen.name || 'Screen'})`;
   return Guarded;
 }
 

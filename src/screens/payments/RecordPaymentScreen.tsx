@@ -22,7 +22,7 @@ type Props = {
 };
 
 export default function RecordPaymentScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { tenantId, paymentId } = route.params;
   const [tenant, setTenant] = useState<any>(null);
   const [paymentMonth, setPaymentMonth] = useState(currentMonthDate());
@@ -95,7 +95,7 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
     const existingId = paymentId ?? savedId;
     let rcpNo: string | null = null;
     if (!existingId) {
-      const { data, error: rcpError } = await supabase.rpc('next_receipt_number', { p_owner_id: user!.id });
+      const { data, error: rcpError } = await supabase.rpc('next_receipt_number', { p_owner_id: ownerId });
       if (rcpError || !data) {
         setLoading(false);
         showAlert('Error', rcpError?.message ?? 'Could not generate a receipt number. Please try again.');
@@ -105,7 +105,7 @@ export default function RecordPaymentScreen({ navigation, route }: Props) {
     }
 
     const payload = {
-      owner_id: user!.id,
+      owner_id: ownerId,
       tenant_id: tenantId,
       // Payments are tracked per month, so always store the 1st of the chosen month.
       payment_month: paymentMonth.substring(0, 7) + '-01',

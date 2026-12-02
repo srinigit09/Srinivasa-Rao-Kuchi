@@ -61,8 +61,8 @@ export interface BarAction {
  * Bottom bar shown while something is ticked: common actions on the left, Delete on the right.
  * Replaces DeleteButton on screens that have more than just delete.
  */
-export function SelectionActionBar({ count, actions, onDelete, busy }: {
-  count: number; actions: BarAction[]; onDelete: () => void; busy?: boolean;
+export function SelectionActionBar({ count, actions, onDelete, busy, canDelete = true }: {
+  count: number; actions: BarAction[]; onDelete: () => void; busy?: boolean; canDelete?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   if (count === 0) return null;
@@ -82,15 +82,17 @@ export function SelectionActionBar({ count, actions, onDelete, busy }: {
           </TouchableOpacity>
         ))}
       </View>
-      <TouchableOpacity
-        style={[styles.barDelete, busy && { opacity: 0.6 }]}
-        onPress={onDelete}
-        disabled={busy}
-        activeOpacity={0.85}
-      >
-        <Ionicons name="trash-outline" size={18} color="#fff" />
-        <Text style={styles.deleteText}>{busy ? 'Deleting…' : `Delete (${count})`}</Text>
-      </TouchableOpacity>
+      {canDelete && (
+        <TouchableOpacity
+          style={[styles.barDelete, busy && { opacity: 0.6 }]}
+          onPress={onDelete}
+          disabled={busy}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="trash-outline" size={18} color="#fff" />
+          <Text style={styles.deleteText}>{busy ? 'Deleting…' : `Delete (${count})`}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }

@@ -24,7 +24,7 @@ interface OutstandingRow extends Payment {
 
 
 export default function OutstandingScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { buildingId, buildingName } = route.params ?? {};
   const [activeTab, setActiveTab] = useState<Tab>('thisMonth');
   const [thisMonthPayments, setThisMonthPayments] = useState<OutstandingRow[]>([]);
@@ -44,7 +44,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
       supabase
         .from('payments')
         .select('*, tenants(full_name, phone, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
-        .eq('owner_id', user.id)
+        .eq('owner_id', ownerId)
         .gte('payment_month', thisMonth)
         .lt('payment_month', nextMonth)
         .neq('status', 'Paid')
@@ -52,7 +52,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
       supabase
         .from('payments')
         .select('*, tenants(full_name, phone, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
-        .eq('owner_id', user.id)
+        .eq('owner_id', ownerId)
         .neq('status', 'Paid')
         .order('payment_month', { ascending: false }),
     ]);

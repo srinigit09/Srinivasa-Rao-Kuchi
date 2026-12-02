@@ -35,7 +35,7 @@ interface BuildingSummary {
 }
 
 export default function OccupiedTenantsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
 
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
@@ -56,7 +56,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
 
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({
@@ -72,7 +72,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
     let query = supabase
       .from('tenants')
       .select('id, full_name, phone, move_in_date, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type))')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .eq('is_active', true)
       .order('full_name');
 

@@ -36,7 +36,7 @@ interface BuildingSummary {
 }
 
 export default function NoticePeriodTenantsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
 
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
@@ -56,7 +56,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
 
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({ id: b.id, name: b.name, building_type: b.building_type }));
@@ -70,7 +70,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
     let query = supabase
       .from('tenants')
       .select('id, full_name, phone, move_in_date, expected_vacate_date, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type))')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .eq('is_active', true)
       .gte('expected_vacate_date', today)
       .order('expected_vacate_date');

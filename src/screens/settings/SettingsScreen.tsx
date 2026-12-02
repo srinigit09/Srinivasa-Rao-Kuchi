@@ -5,6 +5,7 @@ import {
 import * as LocalAuthentication from 'expo-local-authentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
+import { usePermissions } from '../../hooks/usePermissions';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
@@ -19,7 +20,8 @@ import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 export default function SettingsScreen() {
   const navigation = useNavigation();
-  const { profile, signOut, refreshProfile } = useAuth();
+  const { profile, signOut, refreshProfile, team } = useAuth();
+  const { canManageTeam } = usePermissions();
   const isAdmin = profile?.role === 'admin';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -176,6 +178,23 @@ export default function SettingsScreen() {
           </Text>
         )}
       </Card>
+
+      {team && (
+        <Card title="Team access">
+          <Text style={styles.switchSub}>
+            You are working on {team.owner_name || 'the owner'}'s properties as {team.role_name}.
+          </Text>
+        </Card>
+      )}
+
+      {canManageTeam && !isAdmin && (
+        <Card title="Team">
+          <Text style={styles.switchSub}>Invite caretakers or managers, choose their role and which properties they can see.</Text>
+          <View style={{ marginTop: 10 }}>
+            <Button title="Manage Team" onPress={() => (navigation as any).navigate('Team')} variant="ghost" />
+          </View>
+        </Card>
+      )}
 
       {biometricAvailable && (
         <Card title="Security & Biometrics">

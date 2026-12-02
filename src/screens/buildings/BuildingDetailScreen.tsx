@@ -12,6 +12,7 @@ import { Unit } from '../../types';
 import { formatCurrency, showAlert, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 import { useMultiSelect } from '../../hooks/useMultiSelect';
@@ -37,6 +38,7 @@ interface UnitWithTenants extends Unit {
 export default function BuildingDetailScreen({ navigation, route }: Props) {
   const { buildingId } = route.params;
   const guard = useWriteGuard();
+  const { canManageProperty, canAddResidents } = usePermissions();
   const [building, setBuilding] = useState<any>(null);
   const [units, setUnits] = useState<UnitWithTenants[]>([]);
   const [requestsCount, setRequestsCount] = useState<number>(0);
@@ -132,12 +134,14 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                   <View style={styles.badgeWrap}>
                     <Text style={styles.badgeText}>{propMeta.badge}</Text>
                   </View>
-                  <TouchableOpacity
-                    style={styles.editBuildingBtn}
-                    onPress={() => navigation.navigate('AddEditBuilding', { buildingId })}
-                  >
-                    <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
-                  </TouchableOpacity>
+                  {canManageProperty && (
+                    <TouchableOpacity
+                      style={styles.editBuildingBtn}
+                      onPress={() => navigation.navigate('AddEditBuilding', { buildingId })}
+                    >
+                      <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 {building.society_name ? (
@@ -203,7 +207,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                 </View>
               </View>
             )}
-            <TouchableOpacity
+            {canManageProperty && <TouchableOpacity
               style={styles.addBtn}
               onPress={() => navigation.navigate('AddEditUnit', { buildingId })}
             >
@@ -211,13 +215,13 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
               <Text style={styles.addText}>
                 {buildingType === 'individual_house' ? 'Add Unit / Section' : isPG ? 'Add Room / Unit' : 'Add Flat / Unit'}
               </Text>
-            </TouchableOpacity>
-            <SelectAllRow
+            </TouchableOpacity>}
+            {canManageProperty && <SelectAllRow
               count={multi.count}
               total={units.length}
               onSelectAll={() => multi.selectAll(units.map(u => u.id))}
               onClear={multi.clear}
-            />
+            />}
           </View>
         }
         ListEmptyComponent={loading ? null : (
@@ -270,7 +274,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                 )}
 
                 {/* Add occupant shortcut */}
-                {hasCapacity && (
+                {hasCapacity && canAddResidents && (
                   <TouchableOpacity style={styles.addTenantBtn} onPress={() => openAddTenant(item)}>
                     <Ionicons name="person-add-outline" size={13} color={COLORS.success} />
                     <Text style={styles.addTenantText}>
@@ -292,7 +296,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                     {isVacant ? 'Vacant' : isPG ? `${activeTenants.length}/${item.total_beds} beds` : 'Occupied'}
                   </Text>
                 </View>
-                <View style={styles.iconRow}>
+                {canManageProperty && <View style={styles.iconRow}>
                   <TouchableOpacity
                     onPress={() => navigation.navigate('AddEditUnit', { buildingId, unitId: item.id })}
                     style={styles.iconBtn}
@@ -303,7 +307,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                     <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
                   </TouchableOpacity>
                   <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
-                </View>
+                </View>}
               </View>
             </View>
           );

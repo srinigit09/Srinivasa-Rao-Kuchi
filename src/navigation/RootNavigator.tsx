@@ -8,7 +8,8 @@ import { useAuth } from '../context/AuthContext';
 import { COLORS } from '../constants';
 import { BuildingType } from '../types';
 import { usePhonePrompt } from '../hooks/usePhonePrompt';
-import { withWriteAccess } from '../components/common/SubscribeGuard';
+import { withWriteAccess, withPermission } from '../components/common/SubscribeGuard';
+import { usePermissions } from '../hooks/usePermissions';
 import HomeButton from '../components/common/HomeButton';
 
 // Auth
@@ -41,6 +42,7 @@ import AdminClientsScreen from '../screens/admin/AdminClientsScreen';
 import AddNewTenantScreen from '../screens/tenants/AddNewTenantScreen';
 import NoticePeriodTenantsScreen from '../screens/tenants/NoticePeriodTenantsScreen';
 import ActivateScreen from '../screens/settings/ActivateScreen';
+import TeamScreen from '../screens/settings/TeamScreen';
 
 // New Maintenance & Society Screens
 import MaintenanceScreen from '../screens/maintenance/MaintenanceScreen';
@@ -93,6 +95,7 @@ export type AppStackParamList = {
   NoticePeriodTenants: { buildingId?: string; buildingName?: string };
   AdminClients: undefined;
   Activate: undefined;
+  Team: undefined;
   VerifyPhone: undefined;
 
   // Maintenance & Society routes
@@ -111,6 +114,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 const MainTabs = () => {
   const { profile } = useAuth();
   const isAdmin = profile?.role === 'admin';
+  const { canViewRevenue } = usePermissions();
 
   return (
     <Tab.Navigator
@@ -136,7 +140,7 @@ const MainTabs = () => {
       <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Home' }} />
       <Tab.Screen name="Buildings" component={BuildingsScreen} options={{ title: 'Properties' }} />
       <Tab.Screen name="MaintenanceTab" component={MaintenanceScreen} options={{ title: 'Services' }} />
-      <Tab.Screen name="Reports" component={ReportsScreen} />
+      {canViewRevenue && <Tab.Screen name="Reports" component={ReportsScreen} />}
       {isAdmin && (
         <Tab.Screen
           name="AdminClients"
@@ -151,16 +155,23 @@ const MainTabs = () => {
 
 // Screens that add or change data. Once a Paid-model account's validity has ended they show a
 // read-only notice with the subscribe link instead of the form.
-const GuardedAddEditBuilding = withWriteAccess(AddEditBuildingScreen);
-const GuardedAddEditUnit = withWriteAccess(AddEditUnitScreen);
-const GuardedAddNewTenant = withWriteAccess(AddNewTenantScreen);
-const GuardedAddTenantStep3 = withWriteAccess(AddTenantStep3Screen);
-const GuardedRecordPayment = withWriteAccess(RecordPaymentScreen);
-const GuardedEditTenant = withWriteAccess(EditTenantScreen);
-const GuardedMoveOut = withWriteAccess(MoveOutScreen);
-const GuardedAddEditMaintenance = withWriteAccess(AddEditMaintenanceRequestScreen);
-const GuardedAddEditVendor = withWriteAccess(AddEditVendorScreen);
-const GuardedAddEditNotice = withWriteAccess(AddEditNoticeScreen);
+// Team members are limited by role (see usePermissions): they never edit properties / units / services, and
+// only see revenue-free screens. The database enforces the same rules.
+const OWNER_ONLY = 'Only the account owner can add or change this.';
+const GuardedAddEditBuilding = withPermission(withWriteAccess(AddEditBuildingScreen), p => p.canManageProperty, OWNER_ONLY);
+const GuardedAddEditUnit = withPermission(withWriteAccess(AddEditUnitScreen), p => p.canManageProperty, OWNER_ONLY);
+const GuardedAddNewTenant = withPermission(withWriteAccess(AddNewTenantScreen), p => p.canAddResidents, 'Your role cannot add residents.');
+const GuardedAddTenantStep3 = withPermission(withWriteAccess(AddTenantStep3Screen), p => p.canAddResidents, 'Your role cannot add residents.');
+const GuardedRecordPayment = withPermission(withWriteAccess(RecordPaymentScreen), p => p.canRecordPayments, 'Your role cannot record payments.');
+const GuardedEditTenant = withPermission(withWriteAccess(EditTenantScreen), p => p.canManageResidents, 'Your role cannot edit residents.');
+const GuardedMoveOut = withPermission(withWriteAccess(MoveOutScreen), p => p.canManageResidents, 'Your role cannot move residents out.');
+const GuardedAddEditMaintenance = withPermission(withWriteAccess(AddEditMaintenanceRequestScreen), p => p.canManageProperty, OWNER_ONLY);
+const GuardedAddEditVendor = withPermission(withWriteAccess(AddEditVendorScreen), p => p.canManageProperty, OWNER_ONLY);
+const GuardedAddEditNotice = withPermission(withWriteAccess(AddEditNoticeScreen), p => p.canManageProperty, OWNER_ONLY);
+const NO_REVENUE = 'Reports and revenue are only available to the account owner.';
+const GuardedCollected = withPermission(CollectedPaymentsScreen, p => p.canViewRevenue, NO_REVENUE);
+const GuardedOutstanding = withPermission(OutstandingScreen, p => p.canViewRevenue, NO_REVENUE);
+const GuardedTeam = withPermission(TeamScreen, p => p.canManageTeam, 'Only the account owner can manage the team.');
 
 // Opened from the "Verify your mobile number" link at the bottom of the dashboard.
 const VerifyPhoneRoute = ({ navigation }: NativeStackScreenProps<AppStackParamList, 'VerifyPhone'>) => (
@@ -196,12 +207,13 @@ const AppNavigator = () => (
     <AppStack.Screen name="VacantUnits" component={VacantUnitsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="AllUnits" component={AllUnitsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="OccupiedTenants" component={OccupiedTenantsScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="CollectedPayments" component={CollectedPaymentsScreen} options={{ headerShown: false }} />
-    <AppStack.Screen name="Outstanding" component={OutstandingScreen} options={{ headerShown: false }} />
+    <AppStack.Screen name="CollectedPayments" component={GuardedCollected} options={{ headerShown: false }} />
+    <AppStack.Screen name="Outstanding" component={GuardedOutstanding} options={{ headerShown: false }} />
     <AppStack.Screen name="EditTenant" component={GuardedEditTenant} options={{ title: 'Edit Resident Details' }} />
     <AppStack.Screen name="MoveOut" component={GuardedMoveOut} options={{ title: 'Move Out' }} />
     <AppStack.Screen name="NoticePeriodTenants" component={NoticePeriodTenantsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="AdminClients" component={AdminClientsScreen} options={{ title: 'Admin Clients' }} />
+    <AppStack.Screen name="Team" component={GuardedTeam} options={{ headerShown: false }} />
     <AppStack.Screen name="Activate" component={ActivateScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="VerifyPhone" component={VerifyPhoneRoute} options={{ headerShown: false }} />
 

@@ -24,7 +24,7 @@ type Props = {
 };
 
 export default function AddEditMaintenanceRequestScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const requestId = (route.params as any)?.requestId;
   const initialBuildingId = (route.params as any)?.buildingId;
 
@@ -50,14 +50,14 @@ export default function AddEditMaintenanceRequestScreen({ navigation, route }: P
 
   useEffect(() => {
     if (!user) return;
-    supabase.from('buildings').select('id, name').eq('owner_id', user.id).then(({ data }) => {
+    supabase.from('buildings').select('id, name').eq('owner_id', ownerId).then(({ data }) => {
       if (data) {
         setBuildings(data);
         if (!buildingId && data.length > 0) setBuildingId(data[0].id);
       }
     });
 
-    supabase.from('service_vendors').select('id, name, phone').eq('owner_id', user.id).then(({ data }) => {
+    supabase.from('service_vendors').select('id, name, phone').eq('owner_id', ownerId).then(({ data }) => {
       if (data) setVendors(data);
     });
   }, [user]);
@@ -111,7 +111,7 @@ export default function AddEditMaintenanceRequestScreen({ navigation, route }: P
     if (!validate()) return;
     setLoading(true);
     const payload = {
-      owner_id: user!.id,
+      owner_id: ownerId,
       building_id: buildingId,
       unit_id: unitId || null,
       title: title.trim(),

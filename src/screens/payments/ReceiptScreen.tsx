@@ -1,8 +1,9 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl, Share,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl, Platform,
 } from 'react-native';
 import * as Print from 'expo-print';
+import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -12,7 +13,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../constants';
 import { Payment } from '../../types';
-import { formatCurrency, formatDate, formatMonth, openWhatsApp, buildReceiptMessage } from '../../utils';
+import { formatCurrency, formatDate, formatMonth, openWhatsApp, buildReceiptMessage, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 
@@ -20,6 +21,32 @@ type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'Receipt'>;
   route: RouteProp<AppStackParamList, 'Receipt'>;
 };
+
+// PaymentReceipt_PropertyName_PersonName_UnitNumber[_BedNumber if PG]
+const buildReceiptFileName = (p: any): string =>
+  ['PaymentReceipt', p.building_name, p.tenant_name, p.unit_number, p.bed_name]
+    .filter(Boolean)
+    .join('_')
+    .replace(/[^a-zA-Z0-9_]/g, '_');
+
+// expo-print on web ignores `html` and prints the whole page, so print the receipt in a hidden iframe.
+// The browser uses the document title as the suggested PDF file name.
+const printHtmlOnWeb = (html: string, title: string) =>
+  new Promise<void>(resolve => {
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    const prevTitle = document.title;
+    iframe.onload = () => {
+      const win = iframe.contentWindow!;
+      document.title = title;
+      win.document.title = title;
+      win.focus();
+      win.print();
+      setTimeout(() => { document.title = prevTitle; iframe.remove(); resolve(); }, 1000);
+    };
+    iframe.srcdoc = html;
+    document.body.appendChild(iframe);
+  });
 
 const buildReceiptHTML = (payment: Payment & { tenant_name: string; building_name: string; unit_number: string }) => {
   const totalBilled = payment.amount_due + payment.electricity + payment.water + payment.other_charges;
@@ -30,7 +57,9 @@ const buildReceiptHTML = (payment: Payment & { tenant_name: string; building_nam
 <html>
 <head>
   <meta charset="utf-8">
+  <title>${buildReceiptFileName(payment)}</title>
   <style>
+    @page { margin: 0; }
     body { font-family: Arial, sans-serif; margin: 0; padding: 28px; color: #111827; font-size: 15px; }
     .header { text-align: center; border-bottom: 2px solid #2563EB; padding-bottom: 20px; margin-bottom: 20px; }
     .app-name { font-size: 26px; font-weight: 800; color: #2563EB; }
@@ -119,7 +148,7 @@ const buildReceiptHTML = (payment: Payment & { tenant_name: string; building_nam
 `};
 
 export default function ReceiptScreen({ navigation, route }: Props) {
-  const { profile } = useAuth();
+  const { profile, team } = useAuth();
   const { paymentId } = route.params;
   const [payment, setPayment] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -127,7 +156,7 @@ export default function ReceiptScreen({ navigation, route }: Props) {
   const load = useCallback(async () => {
     const { data } = await supabase
       .from('payments')
-      .select('*, tenants(full_name, phone, units(unit_number, buildings(name)))')
+      .select('*, tenants(full_name, phone, bed_number, units(unit_number, bed_labels, buildings(name, building_type)))')
       .eq('id', paymentId)
       .single();
     if (data) {
@@ -137,8 +166,11 @@ export default function ReceiptScreen({ navigation, route }: Props) {
         tenant_phone: data.tenants?.phone,
         unit_number: data.tenants?.units?.unit_number,
         building_name: data.tenants?.units?.buildings?.name,
-        landlord_name: profile?.full_name ?? 'Landlord',
-        landlord_phone: profile?.phone ?? '',
+        bed_name: data.tenants?.units?.buildings?.building_type === 'pg' && data.tenants?.bed_number
+          ? bedLabel(data.tenants?.units?.bed_labels, data.tenants.bed_number)
+          : '',
+        landlord_name: (team ? team.owner_name : profile?.full_name) ?? 'Landlord',
+        landlord_phone: team ? '' : (profile?.phone ?? ''),
       });
     }
   }, [paymentId, profile]);
@@ -149,11 +181,16 @@ export default function ReceiptScreen({ navigation, route }: Props) {
   const sharePDF = async () => {
     try {
       const html = buildReceiptHTML(payment);
+      const fileName = buildReceiptFileName(payment);
+      if (Platform.OS === 'web') {
+        await printHtmlOnWeb(html, fileName);
+        return;
+      }
       const { uri } = await Print.printToFileAsync({ html });
+      const named = new File(uri);
+      await named.move(new File(Paths.cache, `${fileName}.pdf`), { overwrite: true });
       if (await Sharing.isAvailableAsync()) {
-        const fileName = `Receipt_${payment.building_name}_${payment.tenant_name}_${payment.unit_number}_${payment.receipt_number}`
-          .replace(/[^a-zA-Z0-9_]/g, '_');
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: fileName });
+        await Sharing.shareAsync(named.uri, { mimeType: 'application/pdf', dialogTitle: fileName });
       } else {
         Alert.alert('Sharing not available on this device.');
       }
@@ -171,6 +208,10 @@ export default function ReceiptScreen({ navigation, route }: Props) {
 
   const printReceipt = async () => {
     const html = buildReceiptHTML(payment);
+    if (Platform.OS === 'web') {
+      await printHtmlOnWeb(html, buildReceiptFileName(payment));
+      return;
+    }
     await Print.printAsync({ html });
   };
 
@@ -275,36 +316,36 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   receiptCard: {
-    backgroundColor: COLORS.white, borderRadius: 16, margin: 16,
+    backgroundColor: COLORS.white, borderRadius: 12, marginHorizontal: 12, marginTop: 10, marginBottom: 4,
     shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, elevation: 4, overflow: 'hidden',
   },
-  rcpHeader: { backgroundColor: COLORS.primary, paddingVertical: 28, paddingHorizontal: 24, alignItems: 'center' },
-  rcpTitle: { fontSize: 26, fontWeight: '800', color: '#fff' },
-  rcpBuilding: { fontSize: 17, fontWeight: '700', color: '#BFDBFE', marginTop: 6 },
-  rcpSub: { fontSize: 14, color: 'rgba(255,255,255,0.7)', marginTop: 4 },
-  rcpNo: { fontSize: 14, fontWeight: '700', color: '#fff', marginTop: 10, backgroundColor: '#1D4ED8', paddingHorizontal: 16, paddingVertical: 5, borderRadius: 10 },
-  section: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  sectionTitle: { fontSize: 12, fontWeight: '700', color: COLORS.muted, letterSpacing: 1.2, marginBottom: 10 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 7 },
-  rowLabel: { fontSize: 15, color: COLORS.muted },
-  rowValue: { fontSize: 15, color: COLORS.text, fontWeight: '600', flexShrink: 1, textAlign: 'right', marginLeft: 12 },
+  rcpHeader: { backgroundColor: COLORS.primary, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center' },
+  rcpTitle: { fontSize: 20, fontWeight: '800', color: '#fff' },
+  rcpBuilding: { fontSize: 14, fontWeight: '700', color: '#BFDBFE', marginTop: 2 },
+  rcpSub: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
+  rcpNo: { fontSize: 12, fontWeight: '700', color: '#fff', marginTop: 6, backgroundColor: '#1D4ED8', paddingHorizontal: 12, paddingVertical: 3, borderRadius: 10 },
+  section: { paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  sectionTitle: { fontSize: 11, fontWeight: '700', color: COLORS.muted, letterSpacing: 1, marginBottom: 4 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 3 },
+  rowLabel: { fontSize: 13, color: COLORS.muted },
+  rowValue: { fontSize: 13, color: COLORS.text, fontWeight: '600', flexShrink: 1, textAlign: 'right', marginLeft: 12 },
   paidBox: {
-    marginHorizontal: 20, marginVertical: 4,
-    backgroundColor: COLORS.successLight, borderWidth: 2, borderColor: COLORS.success,
-    borderRadius: 12, paddingHorizontal: 20, paddingVertical: 16,
+    marginHorizontal: 14, marginVertical: 4,
+    backgroundColor: COLORS.successLight, borderWidth: 1.5, borderColor: COLORS.success,
+    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8,
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
   },
-  paidLabel: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  paidValue: { fontSize: 26, fontWeight: '800', color: COLORS.success },
-  advanceBox: { backgroundColor: '#F5F3FF', borderColor: '#7C3AED', marginTop: 8 },
-  statusRow: { paddingHorizontal: 20, paddingVertical: 16 },
-  notes: { paddingHorizontal: 20, paddingBottom: 18, fontSize: 14, color: COLORS.muted, lineHeight: 20 },
+  paidLabel: { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  paidValue: { fontSize: 20, fontWeight: '800', color: COLORS.success },
+  advanceBox: { backgroundColor: '#F5F3FF', borderColor: '#7C3AED', marginTop: 4 },
+  statusRow: { paddingHorizontal: 14, paddingVertical: 8 },
+  notes: { paddingHorizontal: 14, paddingBottom: 10, fontSize: 12, color: COLORS.muted, lineHeight: 17 },
   actions: {
     flexDirection: 'row', justifyContent: 'space-around',
-    backgroundColor: COLORS.white, borderRadius: 16, margin: 16, padding: 20,
+    backgroundColor: COLORS.white, borderRadius: 12, marginHorizontal: 12, marginTop: 8, marginBottom: 8, padding: 10,
     shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
   },
-  actionBtn: { alignItems: 'center', gap: 8 },
-  actionIcon: { width: 56, height: 56, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  actionBtn: { alignItems: 'center', gap: 4 },
+  actionIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { fontSize: 13, fontWeight: '600' },
 });

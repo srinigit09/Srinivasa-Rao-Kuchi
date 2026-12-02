@@ -13,6 +13,7 @@ import { MaintenanceRequest, MaintenanceStatus } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { showAlert } from '../../utils';
 import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
@@ -33,8 +34,9 @@ const STATUS_FILTERS: (MaintenanceStatus | 'All')[] = [
 ];
 
 export default function MaintenanceScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const guard = useWriteGuard();
+  const { canManageProperty } = usePermissions();
 
   const filterBuildingId = (route.params as any)?.buildingId;
   const buildingName = (route.params as any)?.buildingName;
@@ -50,7 +52,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
     let query = supabase
       .from('maintenance_requests')
       .select('*, buildings(name), units(unit_number), tenants(full_name)')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('created_at', { ascending: false });
 
     if (filterBuildingId) {
@@ -125,13 +127,13 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
       />
 
       <View style={styles.toolbar}>
-        <TouchableOpacity
+        {canManageProperty && <TouchableOpacity
           style={styles.actionBtn}
           onPress={() => navigation.navigate('AddEditMaintenanceRequest' as any, { buildingId: filterBuildingId })}
         >
           <Ionicons name="add-circle" size={18} color={COLORS.primary} />
           <Text style={styles.actionBtnText}>New Request</Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
 
         <TouchableOpacity
           style={styles.vendorBtn}
@@ -181,12 +183,12 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
         contentContainerStyle={[styles.list, listBottomPad(multi.count)]}
         extraData={multi.selected}
         ListHeaderComponent={
-          <SelectAllRow
+          canManageProperty ? <SelectAllRow
             count={multi.count}
             total={filtered.length}
             onSelectAll={() => multi.selectAll(filtered.map(r => r.id))}
             onClear={multi.clear}
-          />
+          /> : null
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -203,8 +205,8 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
           return (
             <TouchableOpacity
               style={[styles.card, multi.selected.has(item.id) && styles.cardSelected]}
-              onPress={() => navigation.navigate('AddEditMaintenanceRequest' as any, { requestId: item.id })}
-              activeOpacity={0.8}
+              onPress={() => { if (canManageProperty) navigation.navigate('AddEditMaintenanceRequest' as any, { requestId: item.id }); }}
+              activeOpacity={canManageProperty ? 0.8 : 1}
             >
               <View style={styles.cardTop}>
                 <View style={styles.titleWrap}>
@@ -254,12 +256,12 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
                 <Text style={styles.dateText}>
                   Reported: {new Date(item.created_at).toLocaleDateString()}
                 </Text>
-                <View style={styles.footerActions}>
+                {canManageProperty && <View style={styles.footerActions}>
                   <TouchableOpacity onPress={() => deleteRequest(item.id)} style={styles.deleteBtn}>
                     <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
                   </TouchableOpacity>
                   <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
-                </View>
+                </View>}
               </View>
             </TouchableOpacity>
           );

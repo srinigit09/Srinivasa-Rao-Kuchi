@@ -22,7 +22,7 @@ type Props = {
 const PRIORITIES: SocietyNoticePriority[] = ['Normal', 'Important', 'Urgent'];
 
 export default function AddEditNoticeScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const initialBuildingId = (route.params as any)?.buildingId;
 
   const [buildings, setBuildings] = useState<{ id: string; name: string }[]>([]);
@@ -37,7 +37,7 @@ export default function AddEditNoticeScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from('buildings').select('id, name').eq('owner_id', user.id).then(({ data }) => {
+    supabase.from('buildings').select('id, name').eq('owner_id', ownerId).then(({ data }) => {
       if (data) {
         setBuildings(data);
         if (!buildingId && data.length > 0) setBuildingId(data[0].id);
@@ -58,7 +58,7 @@ export default function AddEditNoticeScreen({ navigation, route }: Props) {
     if (!validate()) return;
     setLoading(true);
     const payload = {
-      owner_id: user!.id,
+      owner_id: ownerId,
       building_id: buildingId,
       title: title.trim(),
       content: content.trim(),

@@ -17,6 +17,7 @@ import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../..
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 import { useMultiSelect } from '../../hooks/useMultiSelect';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { deleteUnits } from '../../lib/bulkDelete';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'AllUnits'>;
@@ -47,7 +48,7 @@ interface BuildingSummary {
 }
 
 export default function AllUnitsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
 
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
@@ -63,6 +64,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
   const guard = useWriteGuard();
+  const { canManageProperty, canAddResidents } = usePermissions();
 
   const load = useCallback(async (silent = false) => {
     if (!user) return;
@@ -72,7 +74,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
 
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({
@@ -102,7 +104,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
         buildings(id, name, building_type),
         tenants(id, full_name, is_active, bed_number)
       `)
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .eq('building_id', effectiveBuildingId)
       .order('unit_number');
 
@@ -250,7 +252,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                 </TouchableOpacity>
               )}
             </View>
-            <TouchableOpacity
+            {canManageProperty && <TouchableOpacity
               style={styles.addBtn}
               onPress={() => {
                 if (selectedBuildingId) {
@@ -264,13 +266,13 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
               <Text style={styles.addText}>
                 {selectedBuildingId ? 'Add New Unit' : 'Select a property first'}
               </Text>
-            </TouchableOpacity>
-            <SelectAllRow
+            </TouchableOpacity>}
+            {canManageProperty && <SelectAllRow
               count={multi.count}
               total={filtered.length}
               onSelectAll={() => multi.selectAll(filtered.map(u => u.id))}
               onClear={multi.clear}
-            />
+            />}
           </View>
         }
         ListEmptyComponent={loading ? null : (
@@ -331,7 +333,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                       : (isPG ? `${item.active_count}/${item.total_beds} beds` : 'Occupied')}
                   </Text>
                 </View>
-                <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
+                {canManageProperty && <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />}
               </View>
             </TouchableOpacity>
           );
@@ -407,7 +409,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
                 <View style={styles.sheetDivider} />
 
                 {/* Add tenant button — only when capacity available */}
-                {(vacantSheet.building_type !== 'pg' || vacantSheet.active_count < vacantSheet.total_beds) && (
+                {canAddResidents && (vacantSheet.building_type !== 'pg' || vacantSheet.active_count < vacantSheet.total_beds) && (
                   <TouchableOpacity
                     style={styles.sheetAddBtn}
                     onPress={() => {

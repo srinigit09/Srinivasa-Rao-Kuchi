@@ -8,6 +8,7 @@ import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { COLORS } from '../../constants';
 import { Tenant, Payment } from '../../types';
 import { formatCurrency, formatDate, formatMonth, formatMoveIn, formatUnitBed, bedLabel, openWhatsApp, buildReminderMessage } from '../../utils';
@@ -21,7 +22,8 @@ type Props = {
 };
 
 export default function TenantProfileScreen({ navigation, route }: Props) {
-  const { profile } = useAuth();
+  const { profile, team } = useAuth();
+  const { canRecordPayments, canManageResidents } = usePermissions();
   const { tenantId } = route.params;
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -65,7 +67,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
       unitNumber: tenant.unit_number ?? '',
       month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
       amountDue: effectiveDue,
-      upiId: profile?.upi_id ?? undefined,
+      upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
     });
     openWhatsApp(tenant.phone, msg);
   };
@@ -111,34 +113,40 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
 
       {/* Quick Actions */}
       <View style={styles.actionsRow}>
-        <ActionBtn
-          icon="cash-outline"
-          label={isOwner ? 'Record Dues' : 'Record Rent'}
-          onPress={() => navigation.navigate('RecordPayment', { tenantId })}
-        />
+        {canRecordPayments && (
+          <ActionBtn
+            icon="cash-outline"
+            label={isOwner ? 'Record Dues' : 'Record Rent'}
+            onPress={() => navigation.navigate('RecordPayment', { tenantId })}
+          />
+        )}
         <ActionBtn
           icon="time-outline"
           label="Payment History"
           onPress={() => navigation.navigate('PaymentHistory', { tenantId })}
         />
-        <ActionBtn
-          icon="create-outline"
-          label="Edit Details"
-          onPress={() => navigation.navigate('EditTenant', { tenantId })}
-          color="#7C3AED"
-        />
+        {canManageResidents && (
+          <ActionBtn
+            icon="create-outline"
+            label="Edit Details"
+            onPress={() => navigation.navigate('EditTenant', { tenantId })}
+            color="#7C3AED"
+          />
+        )}
         <ActionBtn
           icon="logo-whatsapp"
           label="Reminder"
           onPress={sendReminder}
           color="#25D366"
         />
-        <ActionBtn
-          icon="exit-outline"
-          label="Move Out"
-          onPress={() => navigation.navigate('MoveOut', { tenantId })}
-          color={COLORS.danger}
-        />
+        {canManageResidents && (
+          <ActionBtn
+            icon="exit-outline"
+            label="Move Out"
+            onPress={() => navigation.navigate('MoveOut', { tenantId })}
+            color={COLORS.danger}
+          />
+        )}
       </View>
 
       {/* Stay details */}
@@ -196,12 +204,14 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
               </TouchableOpacity>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <StatusBadge status={p.status} />
-                <TouchableOpacity
-                  style={styles.editPayBtn}
-                  onPress={() => navigation.navigate('RecordPayment', { tenantId, paymentId: p.id })}
-                >
-                  <Text style={styles.editPayBtnText}>✏️</Text>
-                </TouchableOpacity>
+                {canRecordPayments && (
+                  <TouchableOpacity
+                    style={styles.editPayBtn}
+                    onPress={() => navigation.navigate('RecordPayment', { tenantId, paymentId: p.id })}
+                  >
+                    <Text style={styles.editPayBtnText}>✏️</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           ))}

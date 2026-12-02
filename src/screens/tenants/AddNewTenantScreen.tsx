@@ -8,6 +8,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES } from '../../constants';
 import { formatCurrency, bedLabel, showAlert } from '../../utils';
 import { BuildingType, ResidentType, StayType } from '../../types';
@@ -41,7 +42,8 @@ interface BuildingSummary {
 }
 
 export default function AddNewTenantScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
+  const { canManageProperty } = usePermissions();
   const preselectedBuildingId = route.params?.preselectedBuildingId ?? '';
   const preselectedUnitId = route.params?.preselectedUnitId ?? '';
   const savedKey = route.params?.saved ?? 0;
@@ -107,7 +109,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({
       id: b.id, name: b.name, building_type: b.building_type,
@@ -118,7 +120,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     const { data: unitData } = await supabase
       .from('units')
       .select('id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, bed_labels, buildings(id, name, building_type)')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('unit_number');
 
     if (!unitData) { setLoading(false); return; }
@@ -407,7 +409,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
           {dropdownOpen && <DropdownBackdrop visible onPress={closeUnitDropdown} />}
           <View style={[styles.labelRow, { zIndex: DROPDOWN_Z }]}>
             <Text style={styles.sectionLabel}>Select Vacant Unit</Text>
-            {selectedBuildingId !== '' && (
+            {selectedBuildingId !== '' && canManageProperty && (
               <TouchableOpacity style={styles.addUnitLink} onPress={goAddUnit} activeOpacity={0.8} hitSlop={8}>
                 <Ionicons name="add-circle-outline" size={16} color={COLORS.primary} />
                 <Text style={styles.addUnitLinkText}>Add New Unit</Text>
@@ -517,11 +519,11 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                       <Text style={styles.renameLink}>{savingLabels ? 'Saving…' : 'Save beds'}</Text>
                     </TouchableOpacity>
                   </View>
-                ) : (
+                ) : canManageProperty ? (
                   <TouchableOpacity onPress={startRenaming} hitSlop={8}>
                     <Text style={styles.renameLink}>Rename beds</Text>
                   </TouchableOpacity>
-                )}
+                ) : null}
               </View>
               <View style={styles.bedRow}>
                 {Array.from({ length: selected.total_beds }, (_, i) => i + 1).map(n => {
@@ -692,12 +694,12 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                   ? 'Add a unit to this property before assigning residents.'
                   : 'All units in this property are currently occupied. Add a new unit to continue.'}
               </Text>
-              <TouchableOpacity style={styles.addUnitBtn} onPress={goAddUnit}>
+              {canManageProperty && <TouchableOpacity style={styles.addUnitBtn} onPress={goAddUnit}>
                 <Ionicons name="add-circle-outline" size={18} color="#fff" />
                 <Text style={styles.addUnitBtnText}>
                   {!selectedBuildingId ? 'Add New Property' : 'Add New Unit'}
                 </Text>
-              </TouchableOpacity>
+              </TouchableOpacity>}
             </View>
           )}
         </View>

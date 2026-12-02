@@ -20,7 +20,7 @@ type Props = {
 };
 
 export default function AddEditBuildingScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const editId = route.params?.buildingId;
   const [step, setStep] = useState<1 | 2>(editId ? 2 : 1);
 
@@ -80,7 +80,7 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
     const dupQuery = supabase
       .from('buildings')
       .select('id')
-      .eq('owner_id', user!.id)
+      .eq('owner_id', ownerId)
       .eq('name', trimmedName);
     if (editId) dupQuery.neq('id', editId);
     const { data: dupData } = await dupQuery.limit(1);
@@ -98,7 +98,7 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
       monthly_maintenance_charge: monthlyMaintenance ? parseFloat(monthlyMaintenance) : 0,
       gate_phone: gatePhone.trim() || null,
       rules: rules.trim() || null,
-      owner_id: user!.id,
+      owner_id: ownerId,
     };
 
     if (editId) {

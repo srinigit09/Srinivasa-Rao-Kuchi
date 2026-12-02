@@ -11,7 +11,7 @@ import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
 import { COLORS, RESIDENT_TYPES } from '../../constants';
-import { formatCurrency, formatDate, showAlert } from '../../utils';
+import { formatCurrency, formatDate, showAlert, openWhatsApp, buildReminderMessage } from '../../utils';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'AddTenantStep3'>;
@@ -19,7 +19,7 @@ type Props = {
 };
 
 export default function AddTenantStep3Screen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { profile, team, ownerId } = useAuth();
   const { buildingId, unitId, buildingType, tenantData } = route.params;
   const isPG = buildingType === 'pg';
 
@@ -128,7 +128,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
     }
 
     const { error } = await supabase.from('tenants').insert({
-      owner_id: user!.id,
+      owner_id: ownerId,
       unit_id: unitId,
       // only sent for PG beds, so non-PG adds keep working before the bed_number column exists
       ...(bedNumber ? { bed_number: bedNumber } : {}),
@@ -184,14 +184,29 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
     ].join('\n');
     // OK goes back to the Add Resident page with the same room still selected (it is reloaded, so a
     // bed that was just taken shows as taken, and a room that is now full is dropped from the list)
-    showAlert('Tenant Added Successfully', details, [{
-      text: 'OK',
-      onPress: () => navigation.popTo('AddNewTenant', {
-        preselectedBuildingId: buildingId,
-        preselectedUnitId: unitId,
-        saved: Date.now(),
-      }),
-    }]);
+    const backToAdd = () => navigation.popTo('AddNewTenant', {
+      preselectedBuildingId: buildingId,
+      preselectedUnitId: unitId,
+      saved: Date.now(),
+    });
+    // Second button opens WhatsApp with the payment notice for the new resident (the app cannot send
+    // WhatsApp messages by itself; this opens the chat with the message filled in, ready to send).
+    const sendNotice = () => {
+      const now = new Date();
+      openWhatsApp(td.phone, buildReminderMessage({
+        tenantName: td.fullName,
+        buildingName,
+        unitNumber: unitLabel,
+        month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
+        amountDue: effectiveRent,
+        upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
+      }));
+      backToAdd();
+    };
+    showAlert('Tenant Added Successfully', `${details}\n\nSend the payment notice on WhatsApp now?`, [
+      { text: 'Not now', style: 'cancel', onPress: backToAdd },
+      { text: 'Send on WhatsApp', onPress: sendNotice },
+    ]);
   };
 
   return (

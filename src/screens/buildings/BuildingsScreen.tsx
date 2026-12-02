@@ -12,6 +12,7 @@ import { Building, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { showAlert } from '../../utils';
 import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
@@ -30,8 +31,9 @@ const getPropertyMeta = (type: BuildingType) => {
 };
 
 export default function BuildingsScreen({ navigation }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const guard = useWriteGuard();
+  const { canManageProperty } = usePermissions();
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const multi = useMultiSelect();
@@ -43,7 +45,7 @@ export default function BuildingsScreen({ navigation }: Props) {
     const { data } = await supabase
       .from('buildings')
       .select(`id, name, address, building_type, society_name, monthly_maintenance_charge, created_at, units(id, is_vacant, total_beds, tenants(id, is_active))`)
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('created_at', { ascending: true });
 
     const enriched = (data ?? []).map((b: any) => {
@@ -134,19 +136,21 @@ export default function BuildingsScreen({ navigation }: Props) {
         extraData={multi.selected}
         ListHeaderComponent={
           <View>
-            <TouchableOpacity
-              style={styles.addBtn}
-              onPress={() => navigation.navigate('AddEditBuilding', {})}
-            >
-              <Ionicons name="add-circle" size={22} color={COLORS.primary} />
-              <Text style={styles.addText}>Add New Property / Society</Text>
-            </TouchableOpacity>
-            <SelectAllRow
+            {canManageProperty && (
+              <TouchableOpacity
+                style={styles.addBtn}
+                onPress={() => navigation.navigate('AddEditBuilding', {})}
+              >
+                <Ionicons name="add-circle" size={22} color={COLORS.primary} />
+                <Text style={styles.addText}>Add New Property / Society</Text>
+              </TouchableOpacity>
+            )}
+            {canManageProperty && <SelectAllRow
               count={multi.count}
               total={buildings.length}
               onSelectAll={() => multi.selectAll(buildings.map(b => b.id))}
               onClear={multi.clear}
-            />
+            />}
           </View>
         }
         ListEmptyComponent={
@@ -191,7 +195,7 @@ export default function BuildingsScreen({ navigation }: Props) {
                   </View>
                 </View>
 
-                <View style={styles.cardRight}>
+                {canManageProperty && <View style={styles.cardRight}>
                   <TouchableOpacity
                     onPress={() => navigation.navigate('AddEditBuilding', { buildingId: item.id })}
                     style={styles.iconBtn}
@@ -204,7 +208,7 @@ export default function BuildingsScreen({ navigation }: Props) {
                   <View style={styles.checkWrap}>
                     <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
                   </View>
-                </View>
+                </View>}
               </View>
             </TouchableOpacity>
           );

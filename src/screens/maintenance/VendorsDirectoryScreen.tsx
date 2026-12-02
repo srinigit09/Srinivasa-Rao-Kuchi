@@ -13,6 +13,7 @@ import { ServiceVendor, MaintenanceCategory } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { showAlert } from '../../utils';
 import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
@@ -25,8 +26,9 @@ type Props = {
 };
 
 export default function VendorsDirectoryScreen({ navigation }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const guard = useWriteGuard();
+  const { canManageProperty } = usePermissions();
 
   const [vendors, setVendors] = useState<ServiceVendor[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -38,7 +40,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
     const { data } = await supabase
       .from('service_vendors')
       .select('*')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
     setVendors(data ?? []);
   }, [user]);
@@ -106,19 +108,19 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
         extraData={multi.selected}
         ListHeaderComponent={
           <View>
-            <TouchableOpacity
+            {canManageProperty && <TouchableOpacity
               style={styles.addBtn}
               onPress={() => navigation.navigate('AddEditVendor' as any, {})}
             >
               <Ionicons name="person-add" size={18} color={COLORS.primary} />
               <Text style={styles.addText}>Add New Technician / Vendor</Text>
-            </TouchableOpacity>
-            <SelectAllRow
+            </TouchableOpacity>}
+            {canManageProperty && <SelectAllRow
               count={multi.count}
               total={vendors.length}
               onSelectAll={() => multi.selectAll(vendors.map(v => v.id))}
               onClear={multi.clear}
-            />
+            />}
           </View>
         }
         ListEmptyComponent={
@@ -149,6 +151,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
               >
                 <Ionicons name="call" size={16} color={COLORS.white} />
               </TouchableOpacity>
+              {canManageProperty && <>
               <TouchableOpacity
                 style={styles.iconBtn}
                 onPress={() => navigation.navigate('AddEditVendor' as any, { vendorId: item.id })}
@@ -162,6 +165,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
                 <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
               </TouchableOpacity>
               <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
+              </>}
             </View>
           </View>
         )}

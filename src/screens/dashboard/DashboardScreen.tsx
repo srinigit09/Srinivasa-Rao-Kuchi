@@ -11,6 +11,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { useSubscription } from '../../hooks/useSubscription';
+import { usePermissions } from '../../hooks/usePermissions';
 import { shouldShowExpiryReminder } from '../../lib/expiryReminder';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { formatCurrency, formatMonth, isOverdue, showAlert } from '../../utils';
@@ -57,8 +58,9 @@ interface DashboardData {
 
 
 export default function DashboardScreen({ navigation }: Props) {
-  const { user, profile, settings, signOut } = useAuth();
+  const { user, profile, settings, signOut, ownerId } = useAuth();
   const { isReadOnly, showSubscribe, isWarning, daysLeft } = useSubscription();
+  const { canViewRevenue, canAddResidents, canRecordPayments } = usePermissions();
   // "Verify your mobile number" link: while the admin switch is on and this user has no verified number.
   const showVerifyPhone = settings.requirePhone && profile?.role !== 'admin' && !profile?.phone_number;
   const { selectedBuildingId, setSelectedBuildingId } = useSelectedBuilding();
@@ -79,31 +81,31 @@ export default function DashboardScreen({ navigation }: Props) {
       supabase
         .from('buildings')
         .select('id, name, building_type, society_name, units(id, is_vacant)')
-        .eq('owner_id', user.id)
+        .eq('owner_id', ownerId)
         .order('name'),
       supabase
         .from('units')
         .select('id, is_vacant, building_id, total_beds')
-        .eq('owner_id', user.id),
+        .eq('owner_id', ownerId),
       supabase
         .from('payments')
         .select('amount_paid, advance_paid, outstanding, status, payment_month, tenant_id, tenants(full_name, is_active, units(unit_number, building_id, buildings(name, id)))')
-        .eq('owner_id', user.id),
+        .eq('owner_id', ownerId),
       supabase
         .from('tenants')
         .select('id, full_name, is_active, unit_id, expected_vacate_date, units(building_id, unit_number)')
-        .eq('owner_id', user.id)
+        .eq('owner_id', ownerId)
         .eq('is_active', true),
       supabase
         .from('maintenance_requests')
         .select('id', { count: 'exact', head: true })
-        .eq('owner_id', user.id)
+        .eq('owner_id', ownerId)
         .neq('status', 'Resolved')
         .neq('status', 'Cancelled'),
       supabase
         .from('society_notices')
         .select('id', { count: 'exact', head: true })
-        .eq('owner_id', user.id),
+        .eq('owner_id', ownerId),
     ]);
 
     const allBuildings: BuildingSummary[] = (bldRes.data ?? []).map((b: any) => ({
@@ -318,8 +320,8 @@ export default function DashboardScreen({ navigation }: Props) {
       {/* ── Quick Actions ── */}
       <View style={styles.quickActionsPanel}>
         <QuickActionBtn label="Residents" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
-        <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
-        <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly} onPress={() => navigation.navigate('OccupiedTenants', {})} />
+        <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly || !canAddResidents} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
+        <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly || !canRecordPayments} onPress={() => navigation.navigate('OccupiedTenants', {})} />
         <QuickActionBtn label="Notices" icon="megaphone-outline" onPress={() => navigation.navigate('SocietyNotices' as any, buildingParam)} />
       </View>
       {/* Validity ended: add / edit buttons above are switched off, the way to continue is right below them */}
@@ -361,8 +363,8 @@ export default function DashboardScreen({ navigation }: Props) {
             value={Math.max(0, displayVacant)}
             icon="key-outline"
             color="#D97706"
-            onPress={() => { if (!isReadOnly) navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId }); }}
-            disabled={isReadOnly}
+            onPress={() => { if (!isReadOnly && canAddResidents) navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId }); }}
+            disabled={isReadOnly || !canAddResidents}
             loading={loading}
           />
           <StatCard
@@ -376,7 +378,7 @@ export default function DashboardScreen({ navigation }: Props) {
         </View>
 
         {/* ── Payment Summary of the Month ── */}
-        <Card title="Payment Summary of the Month">
+        {canViewRevenue && <Card title="Payment Summary of the Month">
           <View style={styles.row}>
             <TouchableOpacity style={styles.colHalf} onPress={() => navigation.navigate('CollectedPayments', buildingParam)}>
               <Text style={styles.amtLabel}>Received (Rent + Dues)</Text>
@@ -389,7 +391,7 @@ export default function DashboardScreen({ navigation }: Props) {
               <Text style={styles.tapHint}>tap for details ›</Text>
             </TouchableOpacity>
           </View>
-        </Card>
+        </Card>}
 
         {/* ── Service Requests Link Box ── */}
         <TouchableOpacity

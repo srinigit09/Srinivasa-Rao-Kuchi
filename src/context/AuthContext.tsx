@@ -12,10 +12,26 @@ export interface AppSettings {
 
 const DEFAULT_SETTINGS: AppSettings = { subscriptionModel: 'free', requirePhone: false };
 
+// A team the signed-in user was invited to (from the my_team_context() database function).
+export interface TeamMembership {
+  owner_id: string;
+  owner_name: string | null;
+  owner_upi: string | null;
+  role_name: string;
+  all_properties: boolean;
+  building_ids: string[];
+  can_add_residents: boolean;
+  can_record_payments: boolean;
+  can_manage_residents: boolean;
+}
+
 interface AuthContextType {
   session: Session | null;
   user: User | null;
   profile: Profile | null;
+  team: TeamMembership | null;   // set when this user is a team member; null for owners
+  ownerId: string;               // whose data the screens read / write: the owner's id (own id for owners)
+  isMember: boolean;             // true = invited team member (no property / unit changes, no reports)
   settings: AppSettings;
   loading: boolean;        // true while session + profile are being loaded
   locked: boolean;         // logged out with fingerprint login on: session kept, login screen shown
@@ -26,25 +42,31 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType>({
-  session: null, user: null, profile: null, settings: DEFAULT_SETTINGS, loading: true, locked: false,
+  session: null, user: null, profile: null, team: null, ownerId: '', isMember: false,
+  settings: DEFAULT_SETTINGS, loading: true, locked: false,
   signOut: async () => {}, fullSignOut: async () => {}, unlock: () => {}, refreshProfile: async () => {},
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session,  setSession]  = useState<Session | null>(null);
   const [profile,  setProfile]  = useState<Profile | null>(null);
+  const [team,     setTeam]     = useState<TeamMembership | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   // loading stays true until BOTH session check AND profile fetch are done
   const [loading,  setLoading]  = useState(true);
   const [locked,   setLocked]   = useState(false);
 
   const fetchProfile = async (userId: string) => {
-    const [profileRes, settingsRes] = await Promise.all([
+    const [profileRes, settingsRes, teamRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).single(),
       supabase.from('app_settings').select('key, value')
         .in('key', ['subscription_model', 'require_phone_verification']),
+      supabase.rpc('my_team_context'),   // also links an invite sent to this user's verified number
     ]);
     setProfile(profileRes.data ? (profileRes.data as Profile) : null);
+    // No team data (or the function is not installed yet) = an ordinary owner account.
+    const teams = Array.isArray(teamRes.data) ? (teamRes.data as TeamMembership[]) : [];
+    setTeam(teams[0] ?? null);
     // If the settings can't be read, keep the previous values (default: free, no prompts).
     if (settingsRes.data) {
       const map: Record<string, string> = {};
@@ -69,7 +91,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
       setSession(session);
       if (session?.user) await fetchProfile(session.user.id);
-      else setProfile(null);
+      else { setProfile(null); setTeam(null); }
       setLoading(false);
     });
 
@@ -81,6 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLocked(false);
     await supabase.auth.signOut();
     setProfile(null);
+    setTeam(null);
   };
 
   // With fingerprint login on, a real sign-out would revoke the session and leave nothing for the
@@ -110,7 +133,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, locked, signOut, fullSignOut, unlock, refreshProfile }}>
+    <AuthContext.Provider value={{
+      session, user: session?.user ?? null, profile, team,
+      ownerId: team?.owner_id ?? session?.user?.id ?? '', isMember: !!team,
+      settings, loading, locked, signOut, fullSignOut, unlock, refreshProfile,
+    }}>
       {children}
     </AuthContext.Provider>
   );

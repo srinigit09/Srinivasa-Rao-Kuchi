@@ -17,6 +17,7 @@ import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
 import { SelectCheckbox, SelectAllRow, SelectionActionBar, listBottomPad } from '../../components/common/SelectionBar';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 import { useMultiSelect } from '../../hooks/useMultiSelect';
 import { deleteTenants } from '../../lib/bulkDelete';
@@ -33,7 +34,8 @@ interface BuildingSummary {
 }
 
 export default function TenantsScreen({ navigation, route }: Props) {
-  const { user, profile } = useAuth();
+  const { user, profile, ownerId, team } = useAuth();
+  const { canManageResidents, canRecordPayments } = usePermissions();
   const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
 
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
@@ -51,6 +53,8 @@ export default function TenantsScreen({ navigation, route }: Props) {
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
   const guard = useWriteGuard();
+  // This month's rent state per resident: Paid / Partial / Due (no record yet = Due)
+  const [rentState, setRentState] = useState<Record<string, { label: 'Paid' | 'Partial' | 'Due'; outstanding: number }>>({});
 
   const load = useCallback(async (silent = false, forceBuildingId?: string) => {
     if (!user) return;
@@ -60,7 +64,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
 
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({
@@ -86,7 +90,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
     const { data } = await supabase
       .from('tenants')
       .select(`*, units(unit_number, bed_labels, rent_per_bed, monthly_maintenance, building_id, buildings(name, building_type, monthly_maintenance_charge))`)
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .eq('is_active', true)
       .order('full_name');
 
@@ -105,6 +109,35 @@ export default function TenantsScreen({ navigation, route }: Props) {
     if (activeBuildingId) {
       enriched = enriched.filter((t: any) => t.building_id === activeBuildingId);
     }
+
+    // This month's payment records -> status chip. Months are stored as the 1st; a range also catches older rows.
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const first = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const nextFirst = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-01`;
+    const { data: payData } = await supabase
+      .from('payments')
+      .select('tenant_id, amount_paid, advance_paid, outstanding')
+      .eq('owner_id', ownerId)
+      .gte('payment_month', first)
+      .lt('payment_month', nextFirst);
+    const agg: Record<string, { paid: number; outstanding: number }> = {};
+    (payData ?? []).forEach((p: any) => {
+      const a = agg[p.tenant_id] ?? { paid: 0, outstanding: 0 };
+      a.paid += (p.amount_paid ?? 0) + (p.advance_paid ?? 0);
+      a.outstanding += p.outstanding ?? 0;
+      agg[p.tenant_id] = a;
+    });
+    const state: Record<string, { label: 'Paid' | 'Partial' | 'Due'; outstanding: number }> = {};
+    enriched.forEach((t: any) => {
+      const a = agg[t.id];
+      state[t.id] = !a ? { label: 'Due', outstanding: 0 }
+        : a.outstanding <= 0 ? { label: 'Paid', outstanding: 0 }
+        : a.paid > 0 ? { label: 'Partial', outstanding: a.outstanding }
+        : { label: 'Due', outstanding: a.outstanding };
+    });
+    setRentState(state);
 
     setTenants(enriched);
     applyFilters(enriched, search, filterType);
@@ -198,16 +231,18 @@ export default function TenantsScreen({ navigation, route }: Props) {
   // WhatsApp rent / maintenance reminder for one resident
   const sendReminder = (t: any) => {
     const now = new Date();
-    const due = t.resident_type === 'owner_occupant'
+    const baseDue = t.resident_type === 'owner_occupant'
       ? (t.monthly_maintenance ?? t.building_maintenance ?? 0)
       : (t.rent_override ?? t.rent_per_bed ?? 0);
+    // a partly paid month asks only for what is still due
+    const due = rentState[t.id]?.outstanding > 0 ? rentState[t.id].outstanding : baseDue;
     openWhatsApp(t.phone, buildReminderMessage({
       tenantName: t.full_name,
       buildingName: t.building_name ?? '',
       unitNumber: t.unit_number ?? '',
       month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
       amountDue: due,
-      upiId: profile?.upi_id ?? undefined,
+      upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
     }));
   };
 
@@ -407,16 +442,45 @@ export default function TenantsScreen({ navigation, route }: Props) {
                   </View>
                 </TouchableOpacity>
                 <View style={styles.cardActions}>
-                  <TouchableOpacity
-                    style={styles.iconBtn}
-                    onPress={() => guard(() => navigation.navigate('EditTenant', { tenantId: item.id }))}
-                    hitSlop={4}
-                  >
-                    <Ionicons name="pencil-outline" size={18} color={COLORS.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => deleteOne(item)} hitSlop={4}>
-                    <Ionicons name="trash-outline" size={18} color={COLORS.danger} />
-                  </TouchableOpacity>
+                  {/* This month's rent: Paid / Partial / Due, just before the edit icon */}
+                  {(() => {
+                    const label = rentState[item.id]?.label ?? 'Due';
+                    const c = label === 'Paid' ? COLORS.success : label === 'Partial' ? COLORS.warning : COLORS.danger;
+                    const chipStyle = [styles.statusChip, { backgroundColor: c + '1A', borderColor: c + '55' }];
+                    // Due / Partial link to Record Payment (for roles that may record payments); Paid is just a label
+                    if (label !== 'Paid' && canRecordPayments) {
+                      return (
+                        <TouchableOpacity
+                          style={chipStyle}
+                          hitSlop={4}
+                          onPress={() => guard(() => navigation.navigate('RecordPayment', { tenantId: item.id }))}
+                          accessibilityRole="link"
+                          accessibilityLabel={`Record payment for ${item.full_name}`}
+                        >
+                          <Text style={[styles.statusChipText, { color: c, textDecorationLine: 'underline' }]}>{label}</Text>
+                        </TouchableOpacity>
+                      );
+                    }
+                    return (
+                      <View style={chipStyle}>
+                        <Text style={[styles.statusChipText, { color: c }]}>{label}</Text>
+                      </View>
+                    );
+                  })()}
+                  {canManageResidents && (
+                    <>
+                      <TouchableOpacity
+                        style={styles.iconBtn}
+                        onPress={() => guard(() => navigation.navigate('EditTenant', { tenantId: item.id }))}
+                        hitSlop={4}
+                      >
+                        <Ionicons name="pencil-outline" size={18} color={COLORS.primary} />
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.iconBtn} onPress={() => deleteOne(item)} hitSlop={4}>
+                        <Ionicons name="trash-outline" size={18} color={COLORS.danger} />
+                      </TouchableOpacity>
+                    </>
+                  )}
                   <SelectCheckbox checked={isSelected} onPress={() => multi.toggle(item.id)} />
                 </View>
               </View>
@@ -430,10 +494,11 @@ export default function TenantsScreen({ navigation, route }: Props) {
         count={multi.count}
         busy={deleting}
         onDelete={() => guard(confirmDelete)}
+        canDelete={canManageResidents}
         actions={[
           { key: 'history', icon: 'time-outline', label: 'History', disabled: multi.count !== 1, onPress: () => navigation.navigate('PaymentHistory', { tenantId: selectedIds[0] }) },
           { key: 'reminder', icon: 'logo-whatsapp', label: 'Reminder', color: '#25D366', onPress: remindSelected },
-          { key: 'moveout', icon: 'exit-outline', label: 'Move Out', color: COLORS.danger, disabled: multi.count !== 1, onPress: () => guard(() => navigation.navigate('MoveOut', { tenantId: selectedIds[0] })) },
+          { key: 'moveout', icon: 'exit-outline', label: 'Move Out', color: COLORS.danger, disabled: multi.count !== 1 || !canManageResidents, onPress: () => guard(() => navigation.navigate('MoveOut', { tenantId: selectedIds[0] })) },
         ]}
       />
     </View>
@@ -511,6 +576,8 @@ const styles = StyleSheet.create({
   cardBody: { flex: 1 },
   cardActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   iconBtn: { padding: 8, borderRadius: 8, backgroundColor: COLORS.surface },
+  statusChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, borderWidth: 1 },
+  statusChipText: { fontSize: 11, fontWeight: '700' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   name: { fontSize: 15, fontWeight: '700', color: COLORS.text },
   typeBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },

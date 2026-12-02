@@ -19,7 +19,7 @@ type Props = {
 };
 
 export default function AddEditUnitScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { buildingId, unitId } = route.params;
   const [buildingType, setBuildingType] = useState<BuildingType>('residential');
   const [unitNumber, setUnitNumber] = useState('');
@@ -112,7 +112,7 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
 
     const payload: Record<string, any> = {
       building_id: buildingId,
-      owner_id: user!.id,
+      owner_id: ownerId,
       unit_number: trimmedUnitNumber,
       unit_type: unitType,
       floor_number: floorNumber.trim() || null,

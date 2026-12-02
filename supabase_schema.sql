@@ -341,7 +341,7 @@ create table if not exists public.payments (
   other_charges      numeric(10,2) default 0,
   other_label        text,
   notes              text,
-  receipt_number     text          unique,
+  receipt_number     text,
   created_at         timestamptz   default now()
   -- NOTE: outstanding and status are added as generated columns below
   --       so they cannot appear in the CREATE TABLE column list
@@ -381,9 +381,12 @@ alter table public.payments
     end
   ) stored;
 
--- Unique receipt number index (null-safe)
-create unique index if not exists payments_receipt_number_key
-  on public.payments (receipt_number)
+-- Receipt numbers are numbered per owner (RCP-2026-0001 restarts for every owner), so they only
+-- have to be unique within one owner. Drop the old global constraint/index, then create the per-owner one.
+alter table public.payments drop constraint if exists payments_receipt_number_key;
+drop index if exists public.payments_receipt_number_key;
+create unique index if not exists payments_owner_receipt_key
+  on public.payments (owner_id, receipt_number)
   where receipt_number is not null;
 
 -- ── Row Level Security ────────────────────────────────────
@@ -785,6 +788,281 @@ begin
   end loop;
 end;
 $$;
+
+-- ============================================================
+-- 16. TEAM ACCESS  (owner invites members; members work on the owner's properties)
+--     * The owner defines roles (team_roles) and invites people by mobile number (property_members),
+--       choosing which properties each member can see.
+--     * A member signs in with their own number. The first sign-in links the invite to their account.
+--     * Members can VIEW the assigned properties, units, residents and rent status. What else they can do
+--       is set by the role: add residents, record payments, edit / move out residents.
+--     * Members can never add, edit or delete a property, unit, bed, service request, vendor or notice,
+--       and the app hides reports and revenue totals from them.
+--     All of this is enforced here (RLS), not only in the app.
+-- ============================================================
+create table if not exists public.team_roles (
+  id                      uuid        primary key default uuid_generate_v4(),
+  owner_id                uuid        not null references public.profiles(id) on delete cascade,
+  name                    text        not null check (char_length(name) between 1 and 40),
+  can_add_residents       boolean     not null default true,
+  can_record_payments     boolean     not null default false,
+  can_manage_residents    boolean     not null default false,   -- edit details, move out
+  created_at              timestamptz default now(),
+  unique (owner_id, name)
+);
+
+create table if not exists public.property_members (
+  id              uuid        primary key default uuid_generate_v4(),
+  owner_id        uuid        not null references public.profiles(id) on delete cascade,
+  member_id       uuid        references public.profiles(id) on delete cascade,   -- set when they first sign in
+  phone           text        not null check (phone ~ '^[6-9][0-9]{9}$'),
+  full_name       text        check (full_name is null or char_length(full_name) <= 80),
+  role_id         uuid        not null references public.team_roles(id) on delete restrict,
+  all_properties  boolean     not null default true,
+  building_ids    uuid[]      not null default '{}',
+  is_active       boolean     not null default true,
+  created_at      timestamptz default now(),
+  unique (owner_id, phone)
+);
+create index if not exists idx_property_members_member on public.property_members(member_id);
+create index if not exists idx_property_members_phone  on public.property_members(phone);
+
+alter table public.team_roles       enable row level security;
+alter table public.property_members enable row level security;
+
+-- Owner-only changes ----------------------------------------------------------------------------
+drop policy if exists "Owner only" on public.team_roles;
+create policy "Owner only" on public.team_roles using (auth.uid() = owner_id);
+
+drop policy if exists "Owner only"   on public.property_members;
+drop policy if exists "Member sees own" on public.property_members;
+create policy "Owner only" on public.property_members
+  using (auth.uid() = owner_id)
+  with check (
+    auth.uid() = owner_id
+    and exists (select 1 from public.team_roles r where r.id = role_id and r.owner_id = auth.uid())
+  );
+create policy "Member sees own" on public.property_members for select using (member_id = auth.uid());
+
+-- member_id is set only by my_team_context() (below), never by a client.
+revoke insert, update on public.property_members from anon, authenticated;
+grant  insert (owner_id, phone, full_name, role_id, all_properties, building_ids, is_active)
+  on public.property_members to authenticated;
+grant  update (full_name, role_id, all_properties, building_ids, is_active)
+  on public.property_members to authenticated;
+
+-- Does the signed-in user belong to p_owner's team with this permission? (p_building null = any property)
+create or replace function public.member_has(p_owner uuid, p_building uuid, p_perm text)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+      from public.property_members m
+      join public.team_roles r on r.id = m.role_id
+     where m.member_id = auth.uid()
+       and m.owner_id  = p_owner
+       and m.is_active
+       and (p_building is null or m.all_properties or p_building = any(m.building_ids))
+       and case p_perm
+             when 'view'             then true
+             when 'add_residents'    then r.can_add_residents
+             when 'record_payments'  then r.can_record_payments
+             when 'manage_residents' then r.can_manage_residents
+             else false
+           end
+  );
+$$;
+
+create or replace function public.unit_building(p_unit uuid)
+returns uuid language sql security definer stable set search_path = public
+as $$ select building_id from public.units where id = p_unit; $$;
+
+create or replace function public.tenant_building(p_tenant uuid)
+returns uuid language sql security definer stable set search_path = public
+as $$ select u.building_id from public.tenants t join public.units u on u.id = t.unit_id where t.id = p_tenant; $$;
+
+-- Member policies (added next to each table's "Owner only" policy; permissive policies are OR-ed) ----
+drop policy if exists "Member read" on public.buildings;
+create policy "Member read" on public.buildings for select
+  using (public.member_has(owner_id, id, 'view'));
+
+drop policy if exists "Member read"   on public.units;
+drop policy if exists "Member update" on public.units;
+create policy "Member read" on public.units for select
+  using (public.member_has(owner_id, building_id, 'view'));
+-- A member filling / vacating a room flips is_vacant; the trigger below blocks every other change.
+create policy "Member update" on public.units for update
+  using      (public.member_has(owner_id, building_id, 'add_residents') or public.member_has(owner_id, building_id, 'manage_residents'))
+  with check (public.member_has(owner_id, building_id, 'add_residents') or public.member_has(owner_id, building_id, 'manage_residents'));
+
+create or replace function public.units_member_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and auth.uid() <> old.owner_id
+     and (to_jsonb(new) - 'is_vacant') is distinct from (to_jsonb(old) - 'is_vacant') then
+    raise exception 'Only the owner can change a unit.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists units_member_guard on public.units;
+create trigger units_member_guard before update on public.units
+  for each row execute function public.units_member_guard();
+
+drop policy if exists "Member read"   on public.tenants;
+drop policy if exists "Member add"    on public.tenants;
+drop policy if exists "Member update" on public.tenants;
+create policy "Member read" on public.tenants for select
+  using (public.member_has(owner_id, public.unit_building(unit_id), 'view'));
+create policy "Member add" on public.tenants for insert
+  with check (public.member_has(owner_id, public.unit_building(unit_id), 'add_residents'));
+create policy "Member update" on public.tenants for update
+  using      (public.member_has(owner_id, public.unit_building(unit_id), 'manage_residents'))
+  with check (public.member_has(owner_id, public.unit_building(unit_id), 'manage_residents'));
+
+drop policy if exists "Member read"   on public.payments;
+drop policy if exists "Member add"    on public.payments;
+drop policy if exists "Member update" on public.payments;
+create policy "Member read" on public.payments for select
+  using (public.member_has(owner_id, public.tenant_building(tenant_id), 'view'));
+create policy "Member add" on public.payments for insert
+  with check (public.member_has(owner_id, public.tenant_building(tenant_id), 'record_payments'));
+create policy "Member update" on public.payments for update
+  using      (public.member_has(owner_id, public.tenant_building(tenant_id), 'record_payments'))
+  with check (public.member_has(owner_id, public.tenant_building(tenant_id), 'record_payments'));
+
+drop policy if exists "Member read" on public.maintenance_requests;
+create policy "Member read" on public.maintenance_requests for select
+  using (public.member_has(owner_id, building_id, 'view'));
+
+drop policy if exists "Member read" on public.society_notices;
+create policy "Member read" on public.society_notices for select
+  using (public.member_has(owner_id, building_id, 'view'));
+
+drop policy if exists "Member read" on public.service_vendors;
+create policy "Member read" on public.service_vendors for select
+  using (public.member_has(owner_id, null, 'view'));
+
+-- The views used to bypass RLS (they ran with the view owner's rights). Run them as the caller instead.
+alter view public.v_vacant_units          set (security_invoker = true);
+alter view public.v_monthly_summary       set (security_invoker = true);
+alter view public.v_notice_period_tenants set (security_invoker = true);
+
+-- Receipt numbers: only the owner, or a member allowed to record payments, can draw one.
+create or replace function public.next_receipt_number(p_owner_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_year int;
+  v_seq  int;
+begin
+  if auth.uid() is not null and p_owner_id is distinct from auth.uid()
+     and not public.member_has(p_owner_id, null, 'record_payments') then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+
+  v_year := case when extract(month from now()) >= 4
+                 then extract(year from now())::int
+                 else (extract(year from now()) - 1)::int
+            end;
+
+  insert into public.receipt_sequences(owner_id, fiscal_year, last_seq)
+    values (p_owner_id, v_year, 1)
+  on conflict (owner_id) do update
+    set last_seq = case
+          when receipt_sequences.fiscal_year < v_year then 1
+          else receipt_sequences.last_seq + 1
+        end,
+        fiscal_year = v_year
+  returning last_seq into v_seq;
+
+  return 'RCP-' || v_year || '-' || lpad(v_seq::text, 4, '0');
+end;
+$$;
+
+-- Read-only mode follows the OWNER of the row, so a member is not locked out by their own 30-day
+-- default validity, and an owner whose validity ended also stops their team from adding data.
+create or replace function public.block_writes_when_expired()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_owner uuid := coalesce(new.owner_id, old.owner_id);
+begin
+  if auth.uid() is not null
+     and not exists (select 1 from public.profiles a where a.id = auth.uid() and a.role = 'admin')
+     and coalesce(
+           (select s.value = 'paid' from public.app_settings s where s.key = 'subscription_model')
+           and exists (
+             select 1 from public.profiles o
+              where o.id = v_owner
+                and o.role is distinct from 'admin'
+                and o.valid_until is not null
+                and o.valid_until < now()
+           ),
+           false)
+  then
+    raise exception 'Your validity has ended. Please subscribe to continue the services.'
+      using errcode = 'P0001';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+
+-- What the app needs after sign-in: links any invite sent to this user's verified number, then returns
+-- the teams they belong to (owner name, UPI for reminders, permissions, assigned properties).
+create or replace function public.my_team_context()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_phone text;
+begin
+  if auth.uid() is null then return '[]'::jsonb; end if;
+
+  select phone_number into v_phone from public.profiles where id = auth.uid();
+  if v_phone is not null then
+    update public.property_members set member_id = auth.uid()
+     where phone = v_phone and member_id is null and owner_id <> auth.uid();
+  end if;
+
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'owner_id',             m.owner_id,
+             'owner_name',           o.full_name,
+             'owner_upi',            o.upi_id,
+             'role_name',            r.name,
+             'all_properties',       m.all_properties,
+             'building_ids',         to_jsonb(m.building_ids),
+             'can_add_residents',    r.can_add_residents,
+             'can_record_payments',  r.can_record_payments,
+             'can_manage_residents', r.can_manage_residents
+           ) order by m.created_at)
+      from public.property_members m
+      join public.team_roles r on r.id = m.role_id
+      join public.profiles   o on o.id = m.owner_id
+     where m.member_id = auth.uid() and m.is_active
+  ), '[]'::jsonb);
+end;
+$$;
+revoke all on function public.my_team_context() from public, anon;
+grant execute on function public.my_team_context() to authenticated;
+
 
 -- ────────────────────────────────────────────────────────────
 -- Reload PostgREST schema cache

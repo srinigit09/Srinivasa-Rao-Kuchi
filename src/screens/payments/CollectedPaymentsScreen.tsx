@@ -17,7 +17,7 @@ import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 type Props = NativeStackScreenProps<AppStackParamList, 'CollectedPayments'>;
 
 export default function CollectedPaymentsScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const { buildingId, buildingName } = route.params ?? {};
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -34,7 +34,7 @@ export default function CollectedPaymentsScreen({ navigation, route }: Props) {
     let query = supabase
       .from('payments')
       .select('*, tenants(full_name, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .gte('payment_month', thisMonth)
       .lt('payment_month', nextMonth)
       .or('amount_paid.gt.0,advance_paid.gt.0')

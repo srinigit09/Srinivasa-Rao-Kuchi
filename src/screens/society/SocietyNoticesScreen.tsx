@@ -13,6 +13,7 @@ import { SocietyNotice } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { showAlert } from '../../utils';
 import { SelectCheckbox, SelectAllRow, DeleteButton, listBottomPad } from '../../components/common/SelectionBar';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
@@ -25,8 +26,9 @@ type Props = {
 };
 
 export default function SocietyNoticesScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const guard = useWriteGuard();
+  const { canManageProperty } = usePermissions();
 
   const filterBuildingId = (route.params as any)?.buildingId;
   const buildingName = (route.params as any)?.buildingName;
@@ -41,7 +43,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
     let query = supabase
       .from('society_notices')
       .select('*, buildings(name)')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('publish_date', { ascending: false });
 
     if (filterBuildingId) {
@@ -121,19 +123,19 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
         extraData={multi.selected}
         ListHeaderComponent={
           <View>
-            <TouchableOpacity
+            {canManageProperty && <TouchableOpacity
               style={styles.addBtn}
               onPress={() => navigation.navigate('AddEditNotice' as any, { buildingId: filterBuildingId })}
             >
               <Ionicons name="megaphone" size={18} color={COLORS.secondary} />
               <Text style={styles.addText}>Post New Society Notice / Circular</Text>
-            </TouchableOpacity>
-            <SelectAllRow
+            </TouchableOpacity>}
+            {canManageProperty && <SelectAllRow
               count={multi.count}
               total={notices.length}
               onSelectAll={() => multi.selectAll(notices.map(n => n.id))}
               onClear={multi.clear}
-            />
+            />}
           </View>
         }
         ListEmptyComponent={
@@ -168,12 +170,12 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
                   Published: {new Date(item.publish_date).toLocaleDateString()}
                   {item.expiry_date ? ` · Valid till: ${new Date(item.expiry_date).toLocaleDateString()}` : ''}
                 </Text>
-                <View style={styles.footerActions}>
+                {canManageProperty && <View style={styles.footerActions}>
                   <TouchableOpacity onPress={() => deleteNotice(item.id)} style={styles.deleteBtn}>
                     <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
                   </TouchableOpacity>
                   <SelectCheckbox checked={multi.selected.has(item.id)} onPress={() => multi.toggle(item.id)} />
-                </View>
+                </View>}
               </View>
             </View>
           );

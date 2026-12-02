@@ -19,7 +19,7 @@ type Props = {
 };
 
 export default function AddEditVendorScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
+  const { user, ownerId } = useAuth();
   const vendorId = (route.params as any)?.vendorId;
 
   const [name, setName] = useState('');
@@ -63,7 +63,7 @@ export default function AddEditVendorScreen({ navigation, route }: Props) {
     if (!validate()) return;
     setLoading(true);
     const payload = {
-      owner_id: user!.id,
+      owner_id: ownerId,
       name: name.trim(),
       category,
       phone: phone.trim(),
