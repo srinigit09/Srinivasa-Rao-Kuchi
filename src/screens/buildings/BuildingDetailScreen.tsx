@@ -71,8 +71,8 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
     const ids = Array.from(multi.selected);
     if (ids.length === 0) return;
     showAlert(
-      `Delete ${ids.length} unit${ids.length > 1 ? 's' : ''}?`,
-      'Residents, payments and records of these units are deleted too. This cannot be undone.',
+      `Delete ${ids.length} room${ids.length > 1 ? "s" : ""} / flat${ids.length > 1 ? "s" : ""}?`,
+      'Residents, payments and records of these rooms / flats are deleted too. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -92,7 +92,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
 
   const deleteUnit = (id: string) => guard(() => confirmDeleteUnit(id));
   const confirmDeleteUnit = async (id: string) => {
-    showAlert('Delete Unit?', 'This will remove the unit and any resident data.', [
+    showAlert('Delete Room / Flat?', 'This will remove the room / flat and any resident data.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -109,7 +109,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
     navigation.navigate('AddNewTenant', { preselectedBuildingId: buildingId, preselectedUnitId: item.id });
   };
 
-  const buildingType = building?.building_type ?? 'residential';
+  const buildingType = building?.building_type ?? 'pg';
   const isPG = buildingType === 'pg';
   const propMeta = PROPERTY_TYPES.find(p => p.id === buildingType) ?? { badge: '🏢 Property' };
   const totalBeds = units.reduce((s, u) => s + (u.total_beds ?? 0), 0);
@@ -170,7 +170,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
                 <View style={styles.statsRow}>
                   <View style={styles.statChip}>
                     <Text style={styles.statChipValue}>{units.length}</Text>
-                    <Text style={styles.statChipLabel}>{isPG ? 'Rooms' : 'Total Units'}</Text>
+                    <Text style={styles.statChipLabel}>{isPG ? 'Rooms' : 'Total Rooms / Flats'}</Text>
                   </View>
                   {isPG && (
                     <>
@@ -213,7 +213,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
             >
               <Ionicons name="add-circle" size={20} color={COLORS.primary} />
               <Text style={styles.addText}>
-                {buildingType === 'individual_house' ? 'Add Unit / Section' : isPG ? 'Add Room / Unit' : 'Add Flat / Unit'}
+                Add Room / Flat
               </Text>
             </TouchableOpacity>}
             {canManageProperty && <SelectAllRow
@@ -227,7 +227,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
         ListEmptyComponent={loading ? null : (
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🚪</Text>
-            <Text style={styles.emptyTitle}>No units yet</Text>
+            <Text style={styles.emptyTitle}>No rooms / flats yet</Text>
             <Text style={styles.emptyText}>Add flats, rooms, or sections for this property.</Text>
           </View>
         )}

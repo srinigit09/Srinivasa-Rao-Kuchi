@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform, TouchableOpacity,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -10,6 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import SelectField from '../../components/common/SelectField';
+import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
 import { COLORS, RESIDENTIAL_UNIT_TYPES, COMMERCIAL_UNIT_TYPES, PG_UNIT_TYPES } from '../../constants';
 import { BuildingType } from '../../types';
 
@@ -20,8 +22,12 @@ type Props = {
 
 export default function AddEditUnitScreen({ navigation, route }: Props) {
   const { user, ownerId } = useAuth();
-  const { buildingId, unitId } = route.params;
-  const [buildingType, setBuildingType] = useState<BuildingType>('residential');
+  const { unitId } = route.params;
+  // The property can be picked here (opened from the Home page); an existing room keeps its property
+  const [buildingId, setBuildingId] = useState(route.params.buildingId ?? '');
+  const [buildings, setBuildings] = useState<{ id: string; name: string; building_type: BuildingType }[]>([]);
+  const [propertyOpen, setPropertyOpen] = useState(false);
+  const [buildingType, setBuildingType] = useState<BuildingType>('pg');
   const [unitNumber, setUnitNumber] = useState('');
   const [unitType, setUnitType] = useState('');
   const [floorNumber, setFloorNumber] = useState('');
@@ -32,12 +38,18 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    supabase.from('buildings').select('id, name, building_type').eq('owner_id', ownerId).order('name')
+      .then(({ data }) => setBuildings((data ?? []) as any));
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (!buildingId) return;
     supabase.from('buildings').select('building_type, monthly_maintenance_charge').eq('id', buildingId).single()
       .then(({ data }) => {
         if (data) {
           setBuildingType(data.building_type as any);
-          if (!unitId && data.monthly_maintenance_charge) {
-            setMonthlyMaintenance(String(data.monthly_maintenance_charge));
+          if (!unitId) {
+            setMonthlyMaintenance(data.monthly_maintenance_charge ? String(data.monthly_maintenance_charge) : '');
           }
         }
       });
@@ -78,10 +90,24 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
     ? [...COMMERCIAL_UNIT_TYPES]
     : [...RESIDENTIAL_UNIT_TYPES];
 
+  const selectedBuilding = buildings.find(b => b.id === buildingId);
+
+  // Room types differ per property type, so a new choice of property starts the room details afresh
+  const selectBuilding = (id: string) => {
+    setPropertyOpen(false);
+    if (id === buildingId) return;
+    setBuildingId(id);
+    setUnitType('');
+    setTotalBeds('1');
+    setFloorNumber('');
+    setErrors({});
+  };
+
   const validate = () => {
     const e: Record<string, string> = {};
-    if (!unitNumber.trim()) e.unitNumber = isCommercial ? 'Shop / Office / Unit number is required' : 'Unit number is required';
-    if (!unitType) e.unitType = 'Please select a unit type';
+    if (!buildingId) e.building = 'Please select a property';
+    if (!unitNumber.trim()) e.unitNumber = isCommercial ? 'Shop / Office / Room number is required' : 'Room / Flat number is required';
+    if (!unitType) e.unitType = 'Please select a room / flat type';
     if (isPG) {
       const beds = parseInt(totalBeds, 10);
       if (!beds || beds < 1 || beds > maxBeds) e.totalBeds = `Enter a number of beds from 1 to ${maxBeds}`;
@@ -106,7 +132,7 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
     const { data: dupData } = await dupQuery.limit(1);
     if (dupData && dupData.length > 0) {
       setLoading(false);
-      Alert.alert('Duplicate Unit', `Unit "${trimmedUnitNumber}" already exists in this property. Please use a different number.`);
+      Alert.alert('Duplicate Room / Flat', `Room / Flat "${trimmedUnitNumber}" already exists in this property. Please use a different number.`);
       return;
     }
 
@@ -134,17 +160,17 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
     buildingType === 'individual_house'
       ? 'House / Villa / Floor No.'
       : isCommercial
-      ? 'Shop / Office / Unit Number'
+      ? 'Shop / Office / Room Number'
       : isPG
       ? 'Room Number'
-      : 'Flat / Unit Number';
+      : 'Flat / Room Number';
 
   const unitTypeLabel =
     isPG
       ? 'Room Sharing Type'
       : isCommercial
       ? 'Commercial Space Type'
-      : 'Residential Unit Type';
+      : 'Room / Flat Type';
 
   return (
     <KeyboardAvoidingView
@@ -152,7 +178,45 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 20}
     >
+      <DropdownBackdrop visible={propertyOpen} onPress={() => setPropertyOpen(false)} />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        {/* Property selector — same box as on the other pages */}
+        <View style={[styles.propertyBox, { zIndex: DROPDOWN_Z }, errors.building ? { borderColor: COLORS.danger } : null]}>
+          <TouchableOpacity
+            style={styles.propertyTrigger}
+            onPress={() => { if (!unitId && buildings.length > 0) setPropertyOpen(v => !v); }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="business" size={16} color={COLORS.primary} />
+            <PropertyLabel
+              name={selectedBuilding?.name ?? 'Select Property / Community'}
+              type={selectedBuilding?.building_type}
+              nameStyle={styles.propertyLabel}
+            />
+            {!unitId && <Ionicons name={dropdownArrow(propertyOpen, buildings.length > 0)} size={16} color={COLORS.muted} />}
+          </TouchableOpacity>
+          {propertyOpen && (
+            <View style={styles.propertyList}>
+              {buildings.map(b => (
+                <TouchableOpacity
+                  key={b.id}
+                  style={[styles.propertyItem, buildingId === b.id && styles.propertyItemActive]}
+                  onPress={() => selectBuilding(b.id)}
+                >
+                  <Ionicons name="business-outline" size={16} color={buildingId === b.id ? COLORS.primary : COLORS.muted} />
+                  <PropertyLabel
+                    name={b.name}
+                    type={b.building_type}
+                    nameStyle={[styles.propertyItemText, buildingId === b.id && { color: COLORS.primary, fontWeight: '700' }]}
+                  />
+                  {buildingId === b.id && <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />}
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
+        {errors.building ? <Text style={styles.propertyError}>{errors.building}</Text> : null}
+
         <FormField
           label={unitLabel}
           required
@@ -220,7 +284,7 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
         />
 
         <Button
-          title={unitId ? 'Update Unit' : 'Save Unit'}
+          title={unitId ? 'Update Room / Flat' : 'Save Room / Flat'}
           onPress={save}
           loading={loading}
           style={{ marginTop: 24 }}
@@ -233,4 +297,19 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: COLORS.white },
   container: { padding: 20, paddingBottom: 160 },
+  propertyBox: {
+    backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border,
+    borderRadius: 10, marginBottom: 16, overflow: 'hidden',
+  },
+  propertyTrigger: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  propertyLabel: { flex: 1, fontSize: 14, fontWeight: '700', color: COLORS.text },
+  propertyList: { borderTopWidth: 1, borderTopColor: COLORS.border },
+  propertyItem: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    paddingHorizontal: 14, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  propertyItemActive: { backgroundColor: '#EFF6FF' },
+  propertyItemText: { flex: 1, fontSize: 14, fontWeight: '600', color: COLORS.text },
+  propertyError: { color: COLORS.danger, fontSize: 12, marginTop: -10, marginBottom: 12 },
 });

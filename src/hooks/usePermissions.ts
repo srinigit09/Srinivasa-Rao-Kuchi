@@ -3,9 +3,9 @@ import { useAuth } from '../context/AuthContext';
 export interface Permissions {
   /** invited team member (not the account owner) */
   isMember: boolean;
-  /** add / edit / delete properties, units, beds, service requests, vendors, notices - owner only */
+  /** add / edit / delete properties, units, beds, service requests, vendors, notices - owner and Co-owner role */
   canManageProperty: boolean;
-  /** reports, revenue totals and collected / outstanding amounts - owner only */
+  /** reports, revenue totals and collected / outstanding amounts - owner and Co-owner role */
   canViewRevenue: boolean;
   canAddResidents: boolean;
   canRecordPayments: boolean;
@@ -27,8 +27,8 @@ export function usePermissions(): Permissions {
   }
   return {
     isMember: true,
-    canManageProperty: false,
-    canViewRevenue: false,
+    canManageProperty: !!team.can_manage_property,
+    canViewRevenue: !!team.can_view_revenue,
     canAddResidents: team.can_add_residents,
     canRecordPayments: team.can_record_payments,
     canManageResidents: team.can_manage_residents,

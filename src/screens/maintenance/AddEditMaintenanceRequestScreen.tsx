@@ -165,7 +165,7 @@ export default function AddEditMaintenanceRequestScreen({ navigation, route }: P
 
         {units.length > 0 && (
           <SelectField
-            label="Unit / Flat (Optional - Common Area if blank)"
+            label="Room / Flat (Optional - Common Area if blank)"
             options={['Common Area / Society', ...units.map(u => u.unit_number)]}
             value={unitId ? (units.find(u => u.id === unitId)?.unit_number ?? 'Common Area / Society') : 'Common Area / Society'}
             onChange={(val) => {

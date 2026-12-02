@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  TextInput, Modal,
+  Modal,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -9,10 +9,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS, PROPERTY_TYPES } from '../../constants';
+import { COLORS, PROPERTY_TYPES, statusLabel, propertyWithType } from '../../constants';
 import { Payment, BuildingType } from '../../types';
 import { formatCurrency, formatMonth, showAlert } from '../../utils';
-import { callAuthFunction } from '../../lib/authFunctions';
+import { sharePdf, safeFileName } from '../../lib/sharePdf';
 import DatePickerField from '../../components/common/DatePickerField';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -42,7 +42,8 @@ interface MonthlySummary {
   pending_count: number;
 }
 
-const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
+const esc = (v: unknown): string =>
+  String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 const todayYMD = () => {
   const d = new Date();
@@ -82,7 +83,7 @@ function getDateRange(filter: FilterKey, customFrom: string, customTo: string) {
 }
 
 export default function ReportsScreen({ navigation }: Props) {
-  const { user, profile } = useAuth();
+  const { user, ownerId } = useAuth();
   const insets = useSafeAreaInsets();
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('thisMonth');
   const [customFrom, setCustomFrom] = useState('');
@@ -91,10 +92,7 @@ export default function ReportsScreen({ navigation }: Props) {
   const [draftFrom, setDraftFrom] = useState('');
   const [draftTo, setDraftTo] = useState('');
   const [rangeError, setRangeError] = useState('');
-  const [showEmail, setShowEmail] = useState(false);
-  const [emailTo, setEmailTo] = useState('');
-  const [emailError, setEmailError] = useState('');
-  const [sending, setSending] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Buildings dropdown state
@@ -121,7 +119,7 @@ export default function ReportsScreen({ navigation }: Props) {
     const { data: bldData } = await supabase
       .from('buildings')
       .select('id, name, building_type, units(id, is_vacant)')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .order('name');
 
     const blds: BuildingSummary[] = (bldData ?? []).map((b: any) => ({
@@ -144,11 +142,11 @@ export default function ReportsScreen({ navigation }: Props) {
           full_name, phone,
           units (
             unit_number,
-            buildings ( id, name )
+            buildings ( id, name, building_type )
           )
         )
       `)
-      .eq('owner_id', user.id)
+      .eq('owner_id', ownerId)
       .gte('payment_month', from)
       .lte('payment_month', to)
       .order('payment_month', { ascending: false });
@@ -158,7 +156,7 @@ export default function ReportsScreen({ navigation }: Props) {
 
     const allPayments: Payment[] = (paymentsData ?? []).map((p: any) => ({
       id: p.id,
-      owner_id: user.id,
+      owner_id: ownerId,
       tenant_id: p.tenant_id,
       payment_month: p.payment_month,
       amount_due: p.amount_due,
@@ -180,6 +178,7 @@ export default function ReportsScreen({ navigation }: Props) {
       tenant_phone: p.tenants?.phone ?? '',
       unit_number: p.tenants?.units?.unit_number ?? '—',
       building_name: p.tenants?.units?.buildings?.name ?? '—',
+      building_type: p.tenants?.units?.buildings?.building_type,
       _building_id: p.tenants?.units?.buildings?.id ?? '',
     } as any));
 
@@ -232,10 +231,20 @@ export default function ReportsScreen({ navigation }: Props) {
     setTotalDue(due);
     setPaidCount(paid);
     setPendingCount(pend);
-  }, [user, selectedFilter, customFrom, customTo, selectedBuildingId]);
+  }, [user, ownerId, selectedFilter, customFrom, customTo, selectedBuildingId]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
-  useCloseOnBlur(() => { setBuildingDropdown(false); setShowEmail(false); setShowModal(false); });
+  useCloseOnBlur(() => {
+    setBuildingDropdown(false);
+    setShowModal(false);
+    setSelectedFilter('thisMonth');
+    setCustomFrom('');
+    setCustomTo('');
+    setDraftFrom('');
+    setDraftTo('');
+    setRangeError('');
+    setSelectedBuildingId('ALL');
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -273,42 +282,58 @@ export default function ReportsScreen({ navigation }: Props) {
     ? `${customFrom} to ${customTo}`
     : (FILTERS.find(f => f.key === selectedFilter)?.label ?? '');
   const propertyLabel = selectedBuildingId === 'ALL' ? 'All Properties' : (selectedBuilding?.name ?? '');
-  const defaultEmail = (profile?.email || user?.email || '').trim();
-
-  const openEmail = () => {
-    setEmailTo(defaultEmail);
-    setEmailError('');
-    setShowEmail(true);
+  // The report as a PDF, shared from the phone's share sheet (Gmail, WhatsApp ...). No server involved.
+  const buildReportHTML = () => {
+    const th = 'padding:6px 8px;text-align:left;background:#f6f8fa';
+    const td = 'padding:6px 8px;border-bottom:1px solid #eee';
+    const monthRows = monthlySummaries.map(s => `<tr>
+      <td style="${td}">${esc(formatMonth(s.month))}</td>
+      <td style="${td};text-align:right">${esc(formatCurrency(s.total_collected))}</td>
+      <td style="${td};text-align:right">${esc(formatCurrency(s.total_outstanding))}</td>
+      <td style="${td};text-align:right">${s.paid_count} paid / ${s.partial_count + s.pending_count} pending</td></tr>`).join('');
+    const txRows = recentPayments.map(p => `<tr>
+      <td style="${td}">${esc(p.tenant_name)}</td>
+      <td style="${td}">${esc(`${propertyWithType(p.building_name, p.building_type)} · ${p.unit_number} · ${formatMonth(p.payment_month)}`)}</td>
+      <td style="${td};text-align:right">${esc(formatCurrency(p.amount_paid + (p.advance_paid ?? 0)))}</td>
+      <td style="${td}">${esc(statusLabel(p.status))}</td></tr>`).join('');
+    const kpi = (label: string, value: string) =>
+      `<td style="padding:10px;background:#f6f8fa"><div style="color:#57606a;font-size:12px">${label}</div><div style="font-size:18px;font-weight:bold">${esc(value)}</div></td>`;
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(reportFileName)}</title>
+      <style>@page { margin: 0; }</style></head>
+      <body style="font-family:Arial,Helvetica,sans-serif;color:#1f2328;margin:0;padding:28px">
+      <h2 style="margin:0 0 4px">RentEase Report</h2>
+      <p style="margin:0 0 16px;color:#57606a">${esc(propertyLabel)} · ${esc(rangeLabel)}</p>
+      <table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 20px"><tr>
+        ${kpi('Collected', formatCurrency(totalCollected))}
+        ${kpi('Outstanding', formatCurrency(totalOutstanding))}
+        ${kpi('Collection rate', `${collectionRate}%`)}
+      </tr></table>
+      <h3 style="margin:0 0 6px">Monthly breakdown</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px">
+        <tr><th style="${th}">Month</th><th style="${th};text-align:right">Collected</th><th style="${th};text-align:right">Outstanding</th><th style="${th};text-align:right">Status</th></tr>
+        ${monthRows || `<tr><td colspan="4" style="padding:8px;color:#57606a">No data for this range.</td></tr>`}
+      </table>
+      <h3 style="margin:0 0 6px">Recent transactions</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <tr><th style="${th}">Resident</th><th style="${th}">Property / Room / Flat</th><th style="${th};text-align:right">Amount</th><th style="${th}">Status</th></tr>
+        ${txRows || `<tr><td colspan="4" style="padding:8px;color:#57606a">No payments recorded.</td></tr>`}
+      </table>
+      <p style="margin-top:24px;color:#8b949e;font-size:11px">Generated by RentEase.</p>
+    </body></html>`;
   };
 
-  const sendReport = async () => {
-    const to = emailTo.trim();
-    if (!EMAIL_RE.test(to)) { setEmailError('Please enter a valid email address.'); return; }
-    setSending(true);
-    const { error } = await callAuthFunction('send-report', {
-      email: to,
-      title: 'RentEase Report',
-      rangeLabel,
-      propertyLabel,
-      summary: { collected: totalCollected, outstanding: totalOutstanding, rate: collectionRate },
-      months: monthlySummaries.map(s => ({
-        month: formatMonth(s.month),
-        collected: s.total_collected,
-        outstanding: s.total_outstanding,
-        paid: s.paid_count,
-        pending: s.partial_count + s.pending_count,
-      })),
-      transactions: recentPayments.map(p => ({
-        tenant: p.tenant_name,
-        where: `${p.building_name} · ${p.unit_number} · ${formatMonth(p.payment_month)}`,
-        amount: p.amount_paid + (p.advance_paid ?? 0),
-        status: p.status,
-      })),
-    });
-    setSending(false);
-    if (error) { setEmailError(error); return; }
-    setShowEmail(false);
-    showAlert('Report sent', `The report was emailed to ${to}.`);
+  const reportFileName = safeFileName('PaymentReport', propertyLabel, rangeLabel);
+
+  const shareReport = async () => {
+    setSharing(true);
+    try {
+      const shared = await sharePdf(buildReportHTML(), reportFileName);
+      if (!shared) showAlert('Not available', 'Sharing is not available on this device.');
+    } catch {
+      showAlert('Error', 'Could not create the PDF. Please try again.');
+    } finally {
+      setSharing(false);
+    }
   };
 
   const getPropBadge = (type?: BuildingType) => {
@@ -359,7 +384,7 @@ export default function ReportsScreen({ navigation }: Props) {
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.dropdownListItemText, selectedBuildingId === item.id && styles.dropdownListItemTextActive]}>{item.name}</Text>
                     <Text style={styles.dropdownListItemSub}>
-                      {getPropBadge(item.building_type)} · {item.total_units} units · {item.vacant_units} vacant
+                      {getPropBadge(item.building_type)} · {item.total_units} rooms / flats · {item.vacant_units} vacant
                     </Text>
                   </View>
                   {selectedBuildingId === item.id && <Ionicons name="checkmark-circle" size={16} color="#fff" />}
@@ -404,10 +429,10 @@ export default function ReportsScreen({ navigation }: Props) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
         contentContainerStyle={{ paddingBottom: 40 }}
       >
-        {/* Send to Email */}
-        <TouchableOpacity style={styles.emailBtn} onPress={openEmail} activeOpacity={0.8}>
-          <Ionicons name="mail-outline" size={18} color={COLORS.primary} />
-          <Text style={styles.emailBtnText}>Send to Email</Text>
+        {/* Share the report as a PDF */}
+        <TouchableOpacity style={[styles.emailBtn, sharing && { opacity: 0.6 }]} onPress={shareReport} disabled={sharing} activeOpacity={0.8}>
+          <Ionicons name="share-outline" size={18} color={COLORS.primary} />
+          <Text style={styles.emailBtnText}>{sharing ? 'Preparing PDF…' : 'Share PDF Report'}</Text>
         </TouchableOpacity>
 
         {/* KPI Grid */}
@@ -480,7 +505,7 @@ export default function ReportsScreen({ navigation }: Props) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.txTenant}>{p.tenant_name}</Text>
                   <Text style={styles.txMeta}>
-                    {p.building_name} · {p.unit_number} · {formatMonth(p.payment_month)}
+                    {propertyWithType(p.building_name, p.building_type)} · {p.unit_number} · {formatMonth(p.payment_month)}
                   </Text>
                   {p.payment_date && (
                     <Text style={styles.txDate}>
@@ -522,53 +547,6 @@ export default function ReportsScreen({ navigation }: Props) {
                 onPress={applyCustomRange}
               >
                 <Text style={{ fontWeight: '700', color: '#fff' }}>Apply</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Send to Email Modal */}
-      <Modal visible={showEmail} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowEmail(false)}>
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setShowEmail(false)} />
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Send Report to Email</Text>
-            <Text style={styles.modalHint}>
-              {rangeLabel} · {propertyLabel}
-            </Text>
-
-            <Text style={styles.modalLabel}>Email address</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={emailTo}
-              onChangeText={t => { setEmailTo(t); setEmailError(''); }}
-              placeholder="you@example.com"
-              placeholderTextColor={COLORS.muted}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={254}
-            />
-            <Text style={styles.modalHint}>
-              {defaultEmail ? 'Filled from your profile. Tap the box to change it.' : 'No email on your profile. Enter one to send to.'}
-            </Text>
-            {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
-
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-              <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }]}
-                onPress={() => setShowEmail(false)}
-                disabled={sending}
-              >
-                <Text style={{ fontWeight: '600', color: COLORS.text }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: COLORS.primary }, sending && { opacity: 0.6 }]}
-                onPress={sendReport}
-                disabled={sending}
-              >
-                <Text style={{ fontWeight: '700', color: '#fff' }}>{sending ? 'Sending…' : 'Send'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -798,21 +776,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.muted,
     marginBottom: 12,
-  },
-  modalLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.text,
-    marginTop: 8,
-    marginBottom: 4,
-  },
-  modalInput: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    padding: 10,
-    fontSize: 14,
-    color: COLORS.text,
   },
   errorText: { fontSize: 12, color: COLORS.danger, marginBottom: 8 },
   emailBtn: {

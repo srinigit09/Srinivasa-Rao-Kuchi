@@ -29,8 +29,9 @@ create table if not exists public.profiles (
                                            check (role in ('admin', 'client')),
   is_active                    boolean     not null default true,
   valid_until                  timestamptz default (now() + interval '30 days'),
-  -- payment details (kept for backward compat; no longer shown in Settings UI)
+  -- payment details (upi_id / upi_phone are edited in Settings and sent with rent reminders)
   upi_id                       text,
+  upi_phone                    text,
   bank_name                    text,
   bank_account                 text,
   bank_ifsc                    text,
@@ -49,6 +50,7 @@ alter table public.profiles add column if not exists phone                      
 alter table public.profiles add column if not exists phone_number                 text;
 alter table public.profiles add column if not exists dob                          date;
 alter table public.profiles add column if not exists upi_id                       text;
+alter table public.profiles add column if not exists upi_phone                    text;
 alter table public.profiles add column if not exists bank_name                    text;
 alter table public.profiles add column if not exists bank_account                 text;
 alter table public.profiles add column if not exists bank_ifsc                    text;
@@ -198,7 +200,7 @@ create table if not exists public.buildings (
   owner_id                    uuid        not null references public.profiles(id) on delete cascade,
   name                        text        not null,
   address                     text,
-  building_type               text        not null default 'residential',
+  building_type               text        not null default 'pg',
   society_name                text,
   monthly_maintenance_charge  numeric(10,2) default 0,
   maintenance_due_day         int         default 5,
@@ -216,16 +218,20 @@ alter table public.buildings add column if not exists amenities                 
 alter table public.buildings add column if not exists gate_phone                  text;
 alter table public.buildings add column if not exists rules                       text;
 
--- Re-apply building_type check to include all supported property types
+-- The "Multi-storied (Flats)" type ('residential') no longer exists. Existing properties of that type
+-- become Standalone Apartments (the closest type for a block of flats). Safe to run again.
 alter table public.buildings drop constraint if exists buildings_building_type_check;
+update public.buildings set building_type = 'apartment' where building_type = 'residential';
+alter table public.buildings alter column building_type set default 'pg';
+
+-- Re-apply building_type check to include all supported property types
 alter table public.buildings add constraint buildings_building_type_check check (
   building_type in (
-    'residential',       -- Multi-storied / Flats
-    'individual_house',  -- Independent House / Villa / Bungalow
-    'commercial',        -- Shops, Offices, Showrooms, Warehouses
     'pg',                -- PG / Hostel / Bed-sharing
     'apartment',         -- Standalone Apartment block
-    'gated_community'    -- Gated Community / Society with amenities
+    'gated_community',   -- Gated Community / Society with amenities
+    'individual_house',  -- Independent House / Villa / Bungalow
+    'commercial'         -- Shops, Offices, Showrooms, Warehouses
   )
 );
 
@@ -810,6 +816,12 @@ create table if not exists public.team_roles (
   created_at              timestamptz default now(),
   unique (owner_id, name)
 );
+-- Co-owner level: add / edit / delete properties, units, service requests, vendors and notices, and see reports.
+-- Only meaningful together with "all properties" (enforced on property_members below).
+alter table public.team_roles add column if not exists can_manage_property boolean not null default false;
+alter table public.team_roles add column if not exists can_view_revenue    boolean not null default false;
+-- Roles every owner starts with (see ensure_default_team_roles); the app does not let them be deleted.
+alter table public.team_roles add column if not exists is_system           boolean not null default false;
 
 create table if not exists public.property_members (
   id              uuid        primary key default uuid_generate_v4(),
@@ -824,6 +836,15 @@ create table if not exists public.property_members (
   created_at      timestamptz default now(),
   unique (owner_id, phone)
 );
+-- A member is invited by mobile number only. Clean-up for an earlier email-based version of this table:
+-- email-only invites cannot be claimed any more, so they are removed.
+delete from public.property_members where phone is null;
+alter table public.property_members drop constraint if exists property_members_contact_check;
+alter table public.property_members drop constraint if exists property_members_email_check;
+drop index if exists public.property_members_owner_email_key;
+drop index if exists public.idx_property_members_email;
+alter table public.property_members drop column if exists email;
+alter table public.property_members alter column phone set not null;
 create index if not exists idx_property_members_member on public.property_members(member_id);
 create index if not exists idx_property_members_phone  on public.property_members(phone);
 
@@ -841,6 +862,10 @@ create policy "Owner only" on public.property_members
   with check (
     auth.uid() = owner_id
     and exists (select 1 from public.team_roles r where r.id = role_id and r.owner_id = auth.uid())
+    -- a role that can manage properties or see reports must cover all properties
+    and (all_properties or not exists (
+          select 1 from public.team_roles r
+           where r.id = role_id and (r.can_manage_property or r.can_view_revenue)))
   );
 create policy "Member sees own" on public.property_members for select using (member_id = auth.uid());
 
@@ -872,6 +897,7 @@ as $$
              when 'add_residents'    then r.can_add_residents
              when 'record_payments'  then r.can_record_payments
              when 'manage_residents' then r.can_manage_residents
+             when 'manage_property'  then r.can_manage_property
              else false
            end
   );
@@ -907,6 +933,7 @@ set search_path = public
 as $$
 begin
   if auth.uid() is not null and auth.uid() <> old.owner_id
+     and not public.member_has(old.owner_id, old.building_id, 'manage_property')
      and (to_jsonb(new) - 'is_vacant') is distinct from (to_jsonb(old) - 'is_vacant') then
     raise exception 'Only the owner can change a unit.' using errcode = '42501';
   end if;
@@ -950,6 +977,62 @@ create policy "Member read" on public.society_notices for select
 drop policy if exists "Member read" on public.service_vendors;
 create policy "Member read" on public.service_vendors for select
   using (public.member_has(owner_id, null, 'view'));
+
+-- Co-owner level (role can_manage_property): same rights as the owner on properties, units, residents'
+-- records, payments, service requests, vendors and notices. Team management and the owner's account stay owner-only.
+drop policy if exists "Member manage" on public.buildings;
+create policy "Member manage" on public.buildings for all
+  using      (public.member_has(owner_id, id, 'manage_property'))
+  with check (public.member_has(owner_id, id, 'manage_property'));
+
+drop policy if exists "Member manage" on public.units;
+create policy "Member manage" on public.units for all
+  using      (public.member_has(owner_id, building_id, 'manage_property'))
+  with check (public.member_has(owner_id, building_id, 'manage_property'));
+
+drop policy if exists "Member delete" on public.tenants;
+create policy "Member delete" on public.tenants for delete
+  using (public.member_has(owner_id, public.unit_building(unit_id), 'manage_property'));
+
+drop policy if exists "Member delete" on public.payments;
+create policy "Member delete" on public.payments for delete
+  using (public.member_has(owner_id, public.tenant_building(tenant_id), 'manage_property'));
+
+drop policy if exists "Member manage" on public.maintenance_requests;
+create policy "Member manage" on public.maintenance_requests for all
+  using      (public.member_has(owner_id, building_id, 'manage_property'))
+  with check (public.member_has(owner_id, building_id, 'manage_property'));
+
+drop policy if exists "Member manage" on public.society_notices;
+create policy "Member manage" on public.society_notices for all
+  using      (public.member_has(owner_id, building_id, 'manage_property'))
+  with check (public.member_has(owner_id, building_id, 'manage_property'));
+
+drop policy if exists "Member manage" on public.service_vendors;
+create policy "Member manage" on public.service_vendors for all
+  using      (public.member_has(owner_id, null, 'manage_property'))
+  with check (public.member_has(owner_id, null, 'manage_property'));
+
+-- Every owner gets three ready-made roles (safe to call again; existing roles are left alone).
+create or replace function public.ensure_default_team_roles()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then return; end if;
+  insert into public.team_roles
+    (owner_id, name, can_add_residents, can_record_payments, can_manage_residents, can_manage_property, can_view_revenue, is_system)
+  values
+    (auth.uid(), 'Co-owner',  true,  true,  true,  true,  true,  true),
+    (auth.uid(), 'Manager',   true,  true,  true,  false, false, true),
+    (auth.uid(), 'Caretaker', false, true,  false, false, false, true)
+  on conflict (owner_id, name) do nothing;
+end;
+$$;
+revoke all on function public.ensure_default_team_roles() from public, anon;
+grant execute on function public.ensure_default_team_roles() to authenticated;
 
 -- The views used to bypass RLS (they ran with the view owner's rights). Run them as the caller instead.
 alter view public.v_vacant_units          set (security_invoker = true);
@@ -1022,8 +1105,9 @@ begin
 end;
 $$;
 
--- What the app needs after sign-in: links any invite sent to this user's verified number, then returns
--- the teams they belong to (owner name, UPI for reminders, permissions, assigned properties).
+-- What the app needs after sign-in: links any invite sent to this user's VERIFIED mobile number (SMS login
+-- verifies it on every sign-in; email-login users verify it once from the Home screen), then returns the
+-- teams they belong to (owner name, UPI for reminders, permissions, assigned properties).
 create or replace function public.my_team_context()
 returns jsonb
 language plpgsql
@@ -1046,12 +1130,15 @@ begin
              'owner_id',             m.owner_id,
              'owner_name',           o.full_name,
              'owner_upi',            o.upi_id,
+             'owner_upi_phone',      o.upi_phone,
              'role_name',            r.name,
              'all_properties',       m.all_properties,
              'building_ids',         to_jsonb(m.building_ids),
              'can_add_residents',    r.can_add_residents,
              'can_record_payments',  r.can_record_payments,
-             'can_manage_residents', r.can_manage_residents
+             'can_manage_residents', r.can_manage_residents,
+             'can_manage_property',  r.can_manage_property,
+             'can_view_revenue',     r.can_view_revenue
            ) order by m.created_at)
       from public.property_members m
       join public.team_roles r on r.id = m.role_id

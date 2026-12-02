@@ -7,7 +7,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { Payment } from '../../types';
 import { formatCurrency, formatDate, formatMonth, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -47,6 +47,7 @@ export default function CollectedPaymentsScreen({ navigation, route }: Props) {
       tenant_name: x.tenants?.full_name,
       unit_number: formatUnitBed(x.tenants?.units?.unit_number, x.tenants?.bed_number, x.tenants?.units?.buildings?.building_type, x.tenants?.units?.bed_labels),
       building_name: x.tenants?.units?.buildings?.name,
+      building_type: x.tenants?.units?.buildings?.building_type,
       _building_id: x.tenants?.units?.building_id,
     })) as (Payment & { _building_id?: string })[];
 
@@ -92,7 +93,7 @@ export default function CollectedPaymentsScreen({ navigation, route }: Props) {
               onPress={() => navigation.navigate('Receipt', { paymentId: item.id })}
             >
               <Text style={styles.tenantName}>{item.tenant_name}</Text>
-              <Text style={styles.meta}>{item.building_name} · {item.unit_number}</Text>
+              <Text style={styles.meta}>{propertyWithType(item.building_name, (item as any).building_type)} · {item.unit_number}</Text>
               <Text style={styles.period}>{formatMonth(item.payment_month)}</Text>
               {item.payment_date && (
                 <Text style={styles.date}>

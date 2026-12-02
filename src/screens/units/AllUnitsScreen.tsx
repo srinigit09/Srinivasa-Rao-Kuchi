@@ -8,7 +8,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
+import { BuildingType } from '../../types';
 import { formatCurrency, showAlert, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -32,11 +33,11 @@ interface UnitRow {
   rent_per_bed: number;
   total_beds: number;
   bed_labels: (string | null)[];
-  building_type: 'residential' | 'pg';
+  building_type: BuildingType;
   building_id: string;
   building_name: string;
   active_count: number;
-  tenant_id: string | null;       // first tenant (for residential quick-nav)
+  tenant_id: string | null;       // first tenant (for non-PG quick-nav)
   tenant_name: string | null;     // first tenant name
   active_tenants: ActiveTenant[]; // all active tenants (important for PG)
 }
@@ -44,7 +45,7 @@ interface UnitRow {
 interface BuildingSummary {
   id: string;
   name: string;
-  building_type: 'residential' | 'pg';
+  building_type: BuildingType;
 }
 
 export default function AllUnitsScreen({ navigation, route }: Props) {
@@ -118,7 +119,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
         rent_per_bed: u.rent_per_bed,
         total_beds: u.total_beds,
         bed_labels: u.bed_labels ?? [],
-        building_type: u.buildings?.building_type ?? 'residential',
+        building_type: u.buildings?.building_type ?? 'pg',
         building_id: u.buildings?.id ?? '',
         building_name: u.buildings?.name ?? '',
         active_count: activeTenants.length,
@@ -150,8 +151,8 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
     const ids = Array.from(multi.selected);
     if (ids.length === 0) return;
     showAlert(
-      `Delete ${ids.length} unit${ids.length > 1 ? 's' : ''}?`,
-      'Residents, payments and records of these units are deleted too. This cannot be undone.',
+      `Delete ${ids.length} room${ids.length > 1 ? 's' : ''} / flat${ids.length > 1 ? 's' : ''}?`,
+      'Residents, payments and records of these rooms / flats are deleted too. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -189,14 +190,14 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
   const dropdownLabel = selectedBuilding?.name ?? 'Select Property';
 
   const bannerSubtitle = selectedBuilding
-    ? `${selectedBuilding.name}  ·  ${totalUnits} unit${totalUnits !== 1 ? 's' : ''} · ${occupiedCount} occupied · ${vacantCount} vacant`
+    ? `${selectedBuilding.name}  ·  ${totalUnits} room${totalUnits !== 1 ? 's' : ''} / flat${totalUnits !== 1 ? 's' : ''} · ${occupiedCount} occupied · ${vacantCount} vacant`
     : 'Select a property';
 
   return (
     <View style={styles.container}>
       <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
-        title="All Units"
+        title="All Rooms / Flats"
         subtitle={bannerSubtitle}
         onBack={() => navigation.goBack()}
       />
@@ -241,7 +242,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
               <Ionicons name="search" size={16} color={COLORS.muted} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search unit, tenant..."
+                placeholder="Search room / flat, tenant..."
                 placeholderTextColor={COLORS.muted}
                 value={search}
                 onChangeText={handleSearch}
@@ -264,7 +265,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
             >
               <Ionicons name="add-circle" size={22} color={COLORS.primary} />
               <Text style={styles.addText}>
-                {selectedBuildingId ? 'Add New Unit' : 'Select a property first'}
+                {selectedBuildingId ? 'Add Room / Flat' : 'Select a property first'}
               </Text>
             </TouchableOpacity>}
             {canManageProperty && <SelectAllRow
@@ -278,8 +279,8 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
         ListEmptyComponent={loading ? null : (
           <View style={styles.empty}>
             <Ionicons name="home-outline" size={48} color={COLORS.border} />
-            <Text style={styles.emptyTitle}>{selectedBuildingId ? 'No units yet' : 'Select a property'}</Text>
-            <Text style={styles.emptyText}>{selectedBuildingId ? 'Add units to this property.' : 'Use the dropdown above.'}</Text>
+            <Text style={styles.emptyTitle}>{selectedBuildingId ? 'No rooms / flats yet' : 'Select a property'}</Text>
+            <Text style={styles.emptyText}>{selectedBuildingId ? 'Add rooms / flats to this property.' : 'Use the dropdown above.'}</Text>
           </View>
         )}
         renderItem={({ item }) => {
@@ -342,7 +343,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
 
       <DeleteButton count={multi.count} onPress={() => guard(confirmDelete)} busy={deleting} />
 
-      {/* ── Vacant Unit Detail Sheet ── */}
+      {/* ── Vacant Room / Flat Detail Sheet ── */}
       <Modal
         visible={!!vacantSheet}
         transparent
@@ -356,7 +357,7 @@ export default function AllUnitsScreen({ navigation, route }: Props) {
               <>
                 <View style={styles.sheetHandle} />
                 <Text style={styles.sheetTitle}>{vacantSheet.unit_number}</Text>
-                <Text style={styles.sheetSub}>{vacantSheet.unit_type} · {vacantSheet.building_name}</Text>
+                <Text style={styles.sheetSub}>{vacantSheet.unit_type} · {propertyWithType(vacantSheet.building_name, vacantSheet.building_type)}</Text>
 
                 <View style={styles.sheetDivider} />
 

@@ -7,9 +7,9 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { Payment } from '../../types';
-import { formatCurrency, formatMonth, formatUnitBed, openWhatsApp, buildReminderMessage } from '../../utils';
+import { formatCurrency, formatMonth, formatUnitBed, openWhatsApp, buildReminderMessage, ownerUpiDetails } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -24,7 +24,7 @@ interface OutstandingRow extends Payment {
 
 
 export default function OutstandingScreen({ navigation, route }: Props) {
-  const { user, ownerId } = useAuth();
+  const { user, ownerId, profile, team } = useAuth();
   const { buildingId, buildingName } = route.params ?? {};
   const [activeTab, setActiveTab] = useState<Tab>('thisMonth');
   const [thisMonthPayments, setThisMonthPayments] = useState<OutstandingRow[]>([]);
@@ -63,6 +63,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
         tenant_name: x.tenants?.full_name,
         unit_number: formatUnitBed(x.tenants?.units?.unit_number, x.tenants?.bed_number, x.tenants?.units?.buildings?.building_type, x.tenants?.units?.bed_labels),
         building_name: x.tenants?.units?.buildings?.name,
+        building_type: x.tenants?.units?.buildings?.building_type,
         phone: x.tenants?.phone,
         _building_id: x.tenants?.units?.building_id,
       }));
@@ -98,6 +99,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
       unitNumber: item.unit_number ?? '',
       month: formatMonth(item.payment_month),
       amountDue: item.outstanding ?? 0,
+      ...ownerUpiDetails(profile, team),
     });
     openWhatsApp(item.phone, msg);
   };
@@ -159,7 +161,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
               onPress={() => navigation.navigate('TenantProfile', { tenantId: item.tenant_id })}
             >
               <Text style={styles.tenantName}>{item.tenant_name}</Text>
-              <Text style={styles.meta}>{item.building_name} · {item.unit_number}</Text>
+              <Text style={styles.meta}>{propertyWithType(item.building_name, item.building_type)} · {item.unit_number}</Text>
               <Text style={styles.period}>{formatMonth(item.payment_month)}</Text>
               <Text style={styles.dueRow}>
                 Due: {formatCurrency(item.amount_due)} · Rent Paid: {formatCurrency(item.amount_paid)}

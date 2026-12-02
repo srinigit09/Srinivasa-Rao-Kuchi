@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform, TouchableOpacity,
 } from 'react-native';
@@ -23,11 +23,13 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
   const { user, ownerId } = useAuth();
   const editId = route.params?.buildingId;
   const [step, setStep] = useState<1 | 2>(editId ? 2 : 1);
+  // true once the property is saved, so leaving the screen is not mistaken for "Back to step 1"
+  const savedRef = useRef(false);
 
   // Intercept hardware/gesture back: on step 2 go back to step 1, not out of screen
   useFocusEffect(useCallback(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (step === 2 && !editId) {
+      if (step === 2 && !editId && !savedRef.current) {
         e.preventDefault();
         setStep(1);
       }
@@ -36,13 +38,31 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
   }, [navigation, step, editId]));
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
-  const [type, setType] = useState<BuildingType>('residential');
+  const [type, setType] = useState<BuildingType>('pg');
   const [societyName, setSocietyName] = useState('');
   const [monthlyMaintenance, setMonthlyMaintenance] = useState('');
   const [gatePhone, setGatePhone] = useState('');
   const [rules, setRules] = useState('');
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // A new property always starts from a blank form: nothing from a previous one is kept
+  const resetForm = () => {
+    savedRef.current = false;
+    setStep(1);
+    setName('');
+    setAddress('');
+    setType('pg');
+    setSocietyName('');
+    setMonthlyMaintenance('');
+    setGatePhone('');
+    setRules('');
+    setErrors({});
+  };
+  useFocusEffect(useCallback(() => {
+    if (!editId) resetForm();
+    return () => { if (!editId) resetForm(); };
+  }, [editId]));
 
   useEffect(() => {
     if (editId) {
@@ -110,8 +130,12 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
       const { data, error } = await supabase.from('buildings').insert(payload).select('id').single();
       setLoading(false);
       if (error) { Alert.alert('Error', error.message); return; }
-      // After creating a new property, redirect to Add Unit/Flat page
+      // After creating a new property, redirect to Add Room/Flat page. The form is cleared first so
+      // the saved property's details never show up again.
+      savedRef.current = true;
       navigation.replace('AddEditUnit', { buildingId: data.id });
+      resetForm();
+      savedRef.current = true;   // keep the back-guard off while the screen is being replaced
     }
   };
 
@@ -172,7 +196,7 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
             {/* Selected category badge — tap to change */}
             <TouchableOpacity style={styles.selectedBadge} onPress={() => setStep(1)} activeOpacity={0.8}>
               <Ionicons name={selectedTypeObj?.icon as any ?? 'business'} size={18} color={COLORS.primary} />
-              <Text style={styles.selectedBadgeText}>{selectedTypeObj?.label ?? 'Multi-storied (Flats)'}</Text>
+              <Text style={styles.selectedBadgeText}>{selectedTypeObj?.label ?? 'PG / Hostel'}</Text>
               <Ionicons name="pencil-outline" size={13} color={COLORS.primary} style={{ marginLeft: 4 }} />
             </TouchableOpacity>
 

@@ -84,7 +84,7 @@ export default function BuildingsScreen({ navigation }: Props) {
     if (ids.length === 0) return;
     showAlert(
       `Delete ${ids.length} propert${ids.length > 1 ? 'ies' : 'y'}?`,
-      'All units, residents and payment records of the selected properties are deleted too. This cannot be undone.',
+      'All rooms / flats, residents and payment records of the selected properties are deleted too. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -104,7 +104,7 @@ export default function BuildingsScreen({ navigation }: Props) {
 
   const deleteBuilding = (id: string) => guard(() => confirmDeleteBuilding(id));
   const confirmDeleteBuilding = async (id: string) => {
-    showAlert('Delete Property', 'This will also delete all units and occupant data. Are you sure?', [
+    showAlert('Delete Property', 'This will also delete all rooms / flats and occupant data. Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -124,7 +124,7 @@ export default function BuildingsScreen({ navigation }: Props) {
     <View style={styles.container}>
       <BlueBannerHeader
         title="Properties & Societies"
-        subtitle={`${buildings.length} propert${buildings.length !== 1 ? 'ies' : 'y'}  ·  ${totalUnits} units  ·  ${totalVacant} vacant`}
+        subtitle={`${buildings.length} propert${buildings.length !== 1 ? 'ies' : 'y'}  ·  ${totalUnits} rooms / flats  ·  ${totalVacant} vacant`}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -157,7 +157,7 @@ export default function BuildingsScreen({ navigation }: Props) {
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🏡</Text>
             <Text style={styles.emptyTitle}>No properties added yet</Text>
-            <Text style={styles.emptyText}>Add Houses, Multi-story Flats, PG/Hostels, Standalone Apartments or Gated Communities.</Text>
+            <Text style={styles.emptyText}>Add PG/Hostels, Standalone Apartments, Gated Communities, Houses or Commercial Properties.</Text>
           </View>
         }
         renderItem={({ item }) => {
@@ -179,9 +179,9 @@ export default function BuildingsScreen({ navigation }: Props) {
                   {item.address ? <Text style={styles.cardAddress}>{item.address}</Text> : null}
 
                   <View style={styles.tags}>
-                    <Tag label={`${item.total_units ?? 0} units`} />
+                    <Tag label={`${item.total_units ?? 0} rooms / flats`} />
                     {(item.total_units ?? 0) === 0 ? (
-                        <Tag label="No Units Added" color={COLORS.muted} />
+                        <Tag label="No Rooms / Flats Added" color={COLORS.muted} />
                       ) : ((item as any)._totalCapacity ?? 0) === 0 ? (
                         <Tag label="No Capacity" color={COLORS.muted} />
                       ) : (item.vacant_units ?? 0) > 0 ? (

@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
-import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES } from '../../constants';
+import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES, propertyWithType } from '../../constants';
 import { formatCurrency, bedLabel, showAlert } from '../../utils';
 import { BuildingType, ResidentType, StayType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -168,7 +168,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         taken_beds: takenBedsFor(u.id, u.total_beds ?? 1),
         building_id: u.buildings?.id ?? '',
         building_name: u.buildings?.name ?? '',
-        building_type: u.buildings?.building_type ?? 'residential',
+        building_type: u.buildings?.building_type ?? 'pg',
       }))
       .filter((u: VacantUnit) =>
         u.building_type === 'pg'
@@ -342,7 +342,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   const isOwner = residentType === 'owner_occupant';
   const bannerSubtitle = loading
     ? 'Loading...'
-    : `${units.length} vacant unit${units.length !== 1 ? 's' : ''} available`;
+    : `${units.length} vacant room${units.length !== 1 ? 's' : ''} / flat${units.length !== 1 ? 's' : ''} available`;
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -408,11 +408,11 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         <View style={styles.body}>
           {dropdownOpen && <DropdownBackdrop visible onPress={closeUnitDropdown} />}
           <View style={[styles.labelRow, { zIndex: DROPDOWN_Z }]}>
-            <Text style={styles.sectionLabel}>Select Vacant Unit</Text>
+            <Text style={styles.sectionLabel}>Select Vacant Room / Flat</Text>
             {selectedBuildingId !== '' && canManageProperty && (
               <TouchableOpacity style={styles.addUnitLink} onPress={goAddUnit} activeOpacity={0.8} hitSlop={8}>
                 <Ionicons name="add-circle-outline" size={16} color={COLORS.primary} />
-                <Text style={styles.addUnitLinkText}>Add New Unit</Text>
+                <Text style={styles.addUnitLinkText}>Add Room / Flat</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -428,7 +428,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                     {selected.unit_number} — {selected.unit_type}
                   </Text>
                   <Text style={styles.unitDropdownItemSub} numberOfLines={1}>
-                    {selected.building_name} · {formatCurrency(selected.rent_per_bed)}
+                    {propertyWithType(selected.building_name, selected.building_type)} · {formatCurrency(selected.rent_per_bed)}
                     {selected.building_type === 'pg'
                       ? ` / bed · ${selected.total_beds - selected.active_count} bed${selected.total_beds - selected.active_count !== 1 ? 's' : ''} free`
                       : ' / month'}
@@ -438,7 +438,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                 <TextInput
                   ref={unitInputRef}
                   style={styles.unitInput}
-                  placeholder={units.length === 0 ? 'No vacant units' : 'Search or select a unit...'}
+                  placeholder={units.length === 0 ? 'No vacant rooms / flats' : 'Search or select a room / flat...'}
                   placeholderTextColor={COLORS.muted}
                   value={query}
                   editable={units.length > 0}
@@ -469,7 +469,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
             {dropdownOpen && units.length > 0 && (
               <View style={styles.unitDropdownList}>
                 {filtered.length === 0 ? (
-                  <Text style={styles.unitDropdownEmpty}>No matching vacant units</Text>
+                  <Text style={styles.unitDropdownEmpty}>No matching vacant rooms / flats</Text>
                 ) : (
                   filtered.map(item => {
                     const isSelected = selected?.id === item.id;
@@ -490,7 +490,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                             {item.unit_number} — {item.unit_type}
                           </Text>
                           <Text style={styles.unitDropdownItemSub}>
-                            {item.building_name} · {formatCurrency(item.rent_per_bed)}
+                            {propertyWithType(item.building_name, item.building_type)} · {formatCurrency(item.rent_per_bed)}
                             {item.building_type === 'pg' ? ` / bed · ${bedsFree} free` : ' / month'}
                           </Text>
                         </View>
@@ -684,20 +684,20 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                 {!selectedBuildingId
                   ? 'No Property Added Yet'
                   : selectedBuildingUnitCount === 0
-                  ? 'No Units Added Yet'
-                  : 'No Vacant Units in this Property'}
+                  ? 'No Rooms / Flats Added Yet'
+                  : 'No Vacant Rooms / Flats in this Property'}
               </Text>
               <Text style={styles.emptyText}>
                 {!selectedBuildingId
                   ? 'Add a property before assigning residents.'
                   : selectedBuildingUnitCount === 0
-                  ? 'Add a unit to this property before assigning residents.'
-                  : 'All units in this property are currently occupied. Add a new unit to continue.'}
+                  ? 'Add a room / flat to this property before assigning residents.'
+                  : 'All rooms / flats in this property are currently occupied. Add a new room / flat to continue.'}
               </Text>
               {canManageProperty && <TouchableOpacity style={styles.addUnitBtn} onPress={goAddUnit}>
                 <Ionicons name="add-circle-outline" size={18} color="#fff" />
                 <Text style={styles.addUnitBtnText}>
-                  {!selectedBuildingId ? 'Add New Property' : 'Add New Unit'}
+                  {!selectedBuildingId ? 'Add New Property' : 'Add Room / Flat'}
                 </Text>
               </TouchableOpacity>}
             </View>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import TeamSection from './TeamSection';
 import {
   View, Text, StyleSheet, ScrollView, Switch,
 } from 'react-native';
@@ -10,24 +11,20 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
-import DatePickerField from '../../components/common/DatePickerField';
 import { COLORS } from '../../constants';
 import Card from '../../components/common/Card';
-import { formatDate, showAlert } from '../../utils';
+import { showAlert, isValidUpiId, normalizeUpiPhone } from '../../utils';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { BIOMETRIC_KEY } from '../../lib/appLock';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 export default function SettingsScreen() {
   const navigation = useNavigation();
-  const { profile, signOut, refreshProfile, team } = useAuth();
+  const { profile, refreshProfile, team } = useAuth();
   const { canManageTeam } = usePermissions();
   const isAdmin = profile?.role === 'admin';
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [dob, setDob] = useState('');
-  const [newPassword, setNewPassword] = useState('');
+  const [upiId, setUpiId] = useState('');
+  const [upiPhone, setUpiPhone] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Biometric state
@@ -36,11 +33,8 @@ export default function SettingsScreen() {
 
   // Put the saved profile values back into the fields (also used to drop unsaved edits).
   const resetFields = useCallback(() => {
-    setName(profile?.full_name ?? '');
-    setEmail(profile?.email ?? '');
-    setPhone(profile?.phone ?? '');
-    setDob(profile?.dob ?? '');
-    setNewPassword('');
+    setUpiId(profile?.upi_id ?? '');
+    setUpiPhone(profile?.upi_phone ?? '');
   }, [profile]);
 
   useEffect(() => {
@@ -81,41 +75,22 @@ export default function SettingsScreen() {
   };
 
   const save = async () => {
-    if (!name.trim()) {
-      showAlert('Required', 'Full name is required.');
+    const upiIdClean = upiId.trim();
+    if (upiIdClean && !isValidUpiId(upiIdClean)) {
+      showAlert('Check UPI ID', 'A UPI ID looks like name@bank, for example 9876543210@ybl.');
+      return;
+    }
+    const upiPhoneClean = upiPhone.trim() ? normalizeUpiPhone(upiPhone) : '';
+    if (upiPhone.trim() && !upiPhoneClean) {
+      showAlert('Check UPI number', 'Enter the 10-digit mobile number linked to your UPI.');
       return;
     }
     setLoading(true);
     try {
-      // Update email in auth if admin changed it
-      if (isAdmin && email.trim() && email.trim() !== profile?.email) {
-        const { error: authEmailErr } = await supabase.auth.updateUser({ email: email.trim() });
-        if (authEmailErr) {
-          showAlert('Email Update Warning', authEmailErr.message);
-        }
-      }
-
-      // Update password if admin entered one
-      if (isAdmin && newPassword.trim()) {
-        const { error: authPassErr } = await supabase.auth.updateUser({ password: newPassword.trim() });
-        if (authPassErr) {
-          showAlert('Password Update Warning', authPassErr.message);
-        } else {
-          setNewPassword('');
-        }
-      }
-
-      const updateData: any = {
-        full_name: name.trim(),
-        phone: phone.trim() || null,
-        dob: dob.trim() || null,
-      };
-
-      if (isAdmin && email.trim()) {
-        updateData.email = email.trim();
-      }
-
-      const { error } = await supabase.from('profiles').update(updateData).eq('id', profile!.id);
+      const { error } = await supabase
+        .from('profiles')
+        .update({ upi_id: upiIdClean || null, upi_phone: upiPhoneClean || null })
+        .eq('id', profile!.id);
 
       setLoading(false);
       if (error) {
@@ -123,19 +98,15 @@ export default function SettingsScreen() {
         return;
       }
       await refreshProfile();
-      showAlert('✅ Saved', 'Profile updated successfully.');
+      showAlert('✅ Saved', 'Settings updated successfully.');
     } catch (e: any) {
       setLoading(false);
-      showAlert('Error', e.message || 'Failed to update profile');
+      showAlert('Error', e.message || 'Failed to save settings');
     }
   };
 
-  const handleSignOut = () => {
-    showAlert('Sign Out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign Out', style: 'destructive', onPress: signOut },
-    ]);
-  };
+  // Signed in by email: a number verified here is what links an invite from an owner (see my_team_context).
+  const needsPhone = !isAdmin && !profile?.phone_number;
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
@@ -145,39 +116,40 @@ export default function SettingsScreen() {
       onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
     />
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Card title="Account Profile">
-        <FormField label="Full Name" required value={name} onChangeText={setName} placeholder="Your name" />
-        <FormField
-          label="Email Address"
-          value={email}
-          onChangeText={setEmail}
-          placeholder="your.email@example.com"
-          editable={isAdmin}
-          keyboardType="email-address"
-          autoCapitalize="none"
-        />
-        <FormField label="Mobile Number" value={phone} onChangeText={setPhone} placeholder="10-digit mobile" keyboardType="phone-pad" />
-        <DatePickerField label="Date of Birth" value={dob} onChange={setDob} />
-        {isAdmin && (
-          <View>
-            <View style={styles.badgeRow}>
-              <Text style={styles.adminRoleText}>Role: SUPER ADMIN</Text>
-            </View>
-            <FormField
-              label="Change Admin Password"
-              placeholder="Leave empty to keep current password"
-              secureTextEntry
-              value={newPassword}
-              onChangeText={setNewPassword}
-            />
-          </View>
-        )}
-        {!isAdmin && profile?.valid_until && (
-          <Text style={styles.validityText}>
-            Validity Until: {formatDate(profile.valid_until)}
+      {needsPhone && (
+        <Card title="Mobile number">
+          <Text style={styles.switchSub}>
+            Invited to a team? Verify the mobile number the owner sent the invite to. Your team's properties then appear here.
           </Text>
-        )}
-      </Card>
+          <View style={{ marginTop: 10 }}>
+            <Button title="Verify your mobile number" onPress={() => (navigation as any).navigate('VerifyPhone')} variant="ghost" />
+          </View>
+        </Card>
+      )}
+
+      {!team && (
+        <Card title="UPI Payment Details">
+          <Text style={styles.switchSub}>
+            Sent with every rent reminder on WhatsApp, along with a pay link that opens the resident's UPI app with the amount filled in.
+          </Text>
+          <FormField
+            label="UPI ID"
+            value={upiId}
+            onChangeText={setUpiId}
+            placeholder="name@bank"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <FormField
+            label="UPI Phone Number"
+            value={upiPhone}
+            onChangeText={setUpiPhone}
+            placeholder="10-digit mobile linked to UPI"
+            keyboardType="phone-pad"
+          />
+          <Button title="💾 Save Changes" onPress={save} loading={loading} />
+        </Card>
+      )}
 
       {team && (
         <Card title="Team access">
@@ -187,14 +159,7 @@ export default function SettingsScreen() {
         </Card>
       )}
 
-      {canManageTeam && !isAdmin && (
-        <Card title="Team">
-          <Text style={styles.switchSub}>Invite caretakers or managers, choose their role and which properties they can see.</Text>
-          <View style={{ marginTop: 10 }}>
-            <Button title="Manage Team" onPress={() => (navigation as any).navigate('Team')} variant="ghost" />
-          </View>
-        </Card>
-      )}
+      {canManageTeam && <TeamSection />}
 
       {biometricAvailable && (
         <Card title="Security & Biometrics">
@@ -213,11 +178,6 @@ export default function SettingsScreen() {
         </Card>
       )}
 
-      <View style={styles.btnGroup}>
-        <Button title="💾 Save Changes" onPress={save} loading={loading} />
-        <Button title="Sign Out" onPress={handleSignOut} variant="ghost" />
-      </View>
-
       <Text style={styles.version}>RentEase v1.0.0 · All rights reserved</Text>
     </ScrollView>
     </View>
@@ -225,7 +185,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { backgroundColor: COLORS.bg, paddingBottom: 40, flexGrow: 1 },
+  container: { backgroundColor: COLORS.bg, paddingBottom: 16, flexGrow: 1 },
   badgeRow: { marginTop: 4, marginBottom: 8 },
   adminRoleText: {
     color: '#D97706',
@@ -250,8 +210,7 @@ const styles = StyleSheet.create({
   },
   switchTitle: { fontSize: 14, fontWeight: '600', color: COLORS.text },
   switchSub: { fontSize: 12, color: COLORS.muted, marginTop: 2, paddingRight: 8 },
-  btnGroup: { marginHorizontal: 16, marginTop: 8, gap: 8 },
-  version: { textAlign: 'center', fontSize: 12, color: COLORS.muted, marginTop: 24 },
+  version: { textAlign: 'center', fontSize: 12, color: COLORS.muted, marginTop: 8 },
   loginModeDesc: { fontSize: 13, color: COLORS.muted, marginBottom: 12, lineHeight: 18 },
   modeOption: {
     flexDirection: 'row',

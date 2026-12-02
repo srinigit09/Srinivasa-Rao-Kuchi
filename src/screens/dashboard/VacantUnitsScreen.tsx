@@ -7,7 +7,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { VacantUnit } from '../../types';
 import { formatCurrency } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -53,13 +53,13 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
   const bannerSubtitle = buildingName
-    ? `${buildingName}  ·  ${units.length} unit${units.length !== 1 ? 's' : ''} available`
-    : `${units.length} unit${units.length !== 1 ? 's' : ''} available`;
+    ? `${buildingName}  ·  ${units.length} room${units.length !== 1 ? "s" : ""} / flat${units.length !== 1 ? "s" : ""} available`
+    : `${units.length} room${units.length !== 1 ? "s" : ""} / flat${units.length !== 1 ? "s" : ""} available`;
 
   return (
     <View style={styles.container}>
       <BlueBannerHeader
-        title="Vacant Units"
+        title="Vacant Rooms / Flats"
         subtitle={bannerSubtitle}
         onBack={() => navigation.goBack()}
       />
@@ -72,26 +72,25 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>{totalUnitsCount === 0 ? '🏢' : '🎉'}</Text>
             <Text style={styles.emptyTitle}>
-              {totalUnitsCount === 0 ? 'No Units Added Yet' : 'All Units Occupied!'}
+              {totalUnitsCount === 0 ? 'No Rooms / Flats Added Yet' : 'All Rooms / Flats Occupied!'}
             </Text>
             <Text style={styles.emptyText}>
               {totalUnitsCount === 0
-                ? 'Add units/flats to your properties to see vacancies here.'
-                : 'All your units are currently assigned to active residents.'}
+                ? 'Add rooms / flats to your properties to see vacancies here.'
+                : 'All your rooms / flats are currently assigned to active residents.'}
             </Text>
           </View>
         )}
         renderItem={({ item }) => {
-          const isResidential = item.building_type === 'residential';
-          const rentLabel = isResidential
-            ? `${formatCurrency(item.rent_per_bed)} / unit`
+          const rentLabel = item.building_type !== 'pg'
+            ? `${formatCurrency(item.rent_per_bed)} / room`
             : `${formatCurrency(item.rent_per_bed)} / bed · ${item.total_beds} bed${item.total_beds > 1 ? 's' : ''}`;
           return (
             <View style={styles.card}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.unitNum}>{item.unit_number}</Text>
                 <Text style={styles.unitType}>{item.unit_type}</Text>
-                <Text style={styles.building}>{item.building_name}</Text>
+                <Text style={styles.building}>{propertyWithType(item.building_name, item.building_type)}</Text>
                 <Text style={styles.rent}>{rentLabel}</Text>
               </View>
               <TouchableOpacity

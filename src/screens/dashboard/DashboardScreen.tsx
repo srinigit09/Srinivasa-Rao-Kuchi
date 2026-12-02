@@ -60,7 +60,7 @@ interface DashboardData {
 export default function DashboardScreen({ navigation }: Props) {
   const { user, profile, settings, signOut, ownerId } = useAuth();
   const { isReadOnly, showSubscribe, isWarning, daysLeft } = useSubscription();
-  const { canViewRevenue, canAddResidents, canRecordPayments } = usePermissions();
+  const { canViewRevenue, canAddResidents, canRecordPayments, canManageProperty } = usePermissions();
   // "Verify your mobile number" link: while the admin switch is on and this user has no verified number.
   const showVerifyPhone = settings.requirePhone && profile?.role !== 'admin' && !profile?.phone_number;
   const { selectedBuildingId, setSelectedBuildingId } = useSelectedBuilding();
@@ -305,7 +305,7 @@ export default function DashboardScreen({ navigation }: Props) {
                         {item.name}
                       </Text>
                       <Text style={styles.dropdownListItemSub}>
-                        {getPropBadge(item.building_type)} · {item.total_units} units · {item.vacant_units} vacant
+                        {getPropBadge(item.building_type)} · {item.total_units} rooms / flats · {item.vacant_units} vacant
                       </Text>
                     </View>
                     {isSelected && <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />}
@@ -320,6 +320,9 @@ export default function DashboardScreen({ navigation }: Props) {
       {/* ── Quick Actions ── */}
       <View style={styles.quickActionsPanel}>
         <QuickActionBtn label="Residents" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
+        {canManageProperty && (
+          <QuickActionBtn label="Add Room/Flat" icon="bed-outline" disabled={isReadOnly} onPress={() => navigation.navigate('AddEditUnit', { buildingId: selectedBuildingId || undefined })} />
+        )}
         <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly || !canAddResidents} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
         <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly || !canRecordPayments} onPress={() => navigation.navigate('OccupiedTenants', {})} />
         <QuickActionBtn label="Notices" icon="megaphone-outline" onPress={() => navigation.navigate('SocietyNotices' as any, buildingParam)} />
@@ -343,7 +346,7 @@ export default function DashboardScreen({ navigation }: Props) {
         {/* ── Stat cards ── */}
         <View style={styles.grid}>
           <StatCard
-            label={isPGBuilding ? 'Total Beds' : 'Total Units'}
+            label={isPGBuilding ? 'Total Beds' : 'Total Rooms / Flats'}
             value={displayUnits}
             icon="home-outline"
             color="#7C3AED"

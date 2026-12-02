@@ -11,7 +11,7 @@ import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
 import { COLORS, RESIDENT_TYPES } from '../../constants';
-import { formatCurrency, formatDate, showAlert, openWhatsApp, buildReminderMessage } from '../../utils';
+import { formatCurrency, formatDate, showAlert, openWhatsApp, buildReminderMessage, ownerUpiDetails } from '../../utils';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'AddTenantStep3'>;
@@ -118,10 +118,10 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
       setLoading(false);
       submitting.current = false;
       showAlert(
-        'Unit No Longer Available',
+        'Room / Flat No Longer Available',
         isPGUnit
           ? 'This bed is no longer free. Please go back and select a different bed or room.'
-          : 'This unit already has a resident. Please go back and select a different unit.',
+          : 'This room / flat already has a resident. Please go back and select a different room / flat.',
         [{ text: 'Go Back', onPress: () => navigation.goBack() }],
       );
       return;
@@ -176,7 +176,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
       `Name: ${td.fullName}`,
       `Type: ${typeLabel}`,
       `Mobile: ${td.phone}`,
-      `Unit: ${unitLabel}${buildingName ? ` — ${buildingName}` : ''}`,
+      `Room / Flat: ${unitLabel}${buildingName ? ` — ${buildingName}` : ''}`,
       ...(bedNumber ? [`Bed: ${bedNumber}`] : []),
       `Rent: ${formatCurrency(effectiveRent)}${isPG ? ' / bed' : ' / month'}`,
       `Deposit: ${formatCurrency(deposit ? parseFloat(deposit) || 0 : 0)}`,
@@ -199,7 +199,7 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
         unitNumber: unitLabel,
         month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
         amountDue: effectiveRent,
-        upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
+        ...ownerUpiDetails(profile, team),
       }));
       backToAdd();
     };
@@ -218,13 +218,13 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.rentInfo}>
           <Text style={styles.rentInfoText}>
-            {isPG ? 'Default rent from unit:' : 'Monthly rent from unit:'}{' '}
+            {isPG ? 'Default rent from room / flat:' : 'Monthly rent from room / flat:'}{' '}
             {formatCurrency(unitRent)}{isPG ? ' / bed' : ' / month'}
           </Text>
         </View>
 
         <FormField
-          label={isPG ? 'Rent Override (₹) per bed — leave blank to use unit rent' : 'Rent Override (₹) — leave blank to use unit rent'}
+          label={isPG ? 'Rent Override (₹) per bed — leave blank to use room / flat rent' : 'Rent Override (₹) — leave blank to use room / flat rent'}
           placeholder={`Default: ${unitRent}`}
           keyboardType="decimal-pad"
           value={rentOverride}

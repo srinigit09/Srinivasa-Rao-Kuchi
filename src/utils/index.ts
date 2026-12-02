@@ -85,6 +85,36 @@ export const openWhatsApp = (phone: string, message: string) => {
   Linking.openURL(`https://wa.me/${intl}?text=${encoded}`);
 };
 
+// name@bank, e.g. owner@okhdfcbank
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+export const isValidUpiId = (v: string): boolean => UPI_ID_RE.test(v.trim());
+
+/** The 10-digit number from what the owner typed (drops spaces, +91 or a leading 0), or '' if it is not one. */
+export const normalizeUpiPhone = (v: string): string => {
+  const d = v.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+  return /^[6-9]\d{9}$/.test(d) ? d : '';
+};
+
+/** upi://pay link that opens the tenant's UPI app with payee, amount and note filled in. */
+export const buildUpiLink = (p: { upiId: string; payeeName?: string; amount: number; note?: string }): string => {
+  const q = [`pa=${encodeURIComponent(p.upiId.trim())}`];
+  if (p.payeeName?.trim()) q.push(`pn=${encodeURIComponent(p.payeeName.trim())}`);
+  if (p.amount > 0) q.push(`am=${p.amount.toFixed(2)}`);
+  q.push('cu=INR');
+  if (p.note?.trim()) q.push(`tn=${encodeURIComponent(p.note.trim().slice(0, 50))}`);
+  return `upi://pay?${q.join('&')}`;
+};
+
+/** Owner's UPI details for reminders: the owner's own profile, or the owner's details for a team member. */
+export const ownerUpiDetails = (
+  profile: { full_name?: string | null; upi_id?: string | null; upi_phone?: string | null } | null | undefined,
+  team: { owner_name?: string | null; owner_upi?: string | null; owner_upi_phone?: string | null } | null | undefined,
+) => ({
+  upiId: (team ? team.owner_upi : profile?.upi_id) || undefined,
+  upiPhone: (team ? team.owner_upi_phone : profile?.upi_phone) || undefined,
+  payeeName: (team ? team.owner_name : profile?.full_name) || undefined,
+});
+
 export const buildReminderMessage = (params: {
   tenantName: string;
   buildingName: string;
@@ -92,11 +122,39 @@ export const buildReminderMessage = (params: {
   month: string;
   amountDue: number;
   upiId?: string;
+  upiPhone?: string;
+  payeeName?: string;
 }): string => {
-  const { tenantName, buildingName, unitNumber, month, amountDue, upiId } = params;
+  const { tenantName, buildingName, unitNumber, month, amountDue, upiId, upiPhone, payeeName } = params;
   let msg = `Dear ${tenantName},\n\nThis is a reminder that your rent for *${month}* is due.\n\n🏠 Property: ${buildingName} - ${unitNumber}\n💰 Amount: ${formatCurrency(amountDue)}\n\nPlease make the payment at your earliest convenience.`;
-  if (upiId) msg += `\n\n📱 UPI ID: ${upiId}`;
+  if (upiId || upiPhone) {
+    msg += `\n\n*Pay via UPI*`;
+    if (upiId) msg += `\n📱 UPI ID: ${upiId}`;
+    if (upiPhone) msg += `\n📞 UPI Number: ${upiPhone}`;
+    if (upiId && isValidUpiId(upiId) && amountDue > 0) {
+      msg += `\n🔗 Pay link: ${buildUpiLink({ upiId, payeeName, amount: amountDue, note: `Rent ${month} ${unitNumber}` })}`;
+    }
+  }
   msg += `\n\nThank you!`;
+  return msg;
+};
+
+/** Team invite sent on WhatsApp. The steps follow the app's current login mode (admin setting). */
+export const buildMemberInviteMessage = (p: {
+  memberName: string; ownerName: string; roleName: string;
+  loginMode: 'phone' | 'email'; appUrl?: string;
+}): string => {
+  const owner = p.ownerName || 'The owner';
+  let msg = `Hi${p.memberName ? ` ${p.memberName}` : ''},\n\n${owner} has added you to their properties on *RentEase* as *${p.roleName}*.\n`;
+  let step = 1;
+  msg += `\n${step++}. Install the RentEase app${p.appUrl ? `:\n${p.appUrl}` : ''}`;
+  if (p.loginMode === 'phone') {
+    msg += `\n${step++}. Sign in with *this mobile number* (you will get an OTP by SMS)`;
+  } else {
+    msg += `\n${step++}. Sign in with your email (you will get a one-time code)`;
+    msg += `\n${step++}. Go to *Settings* > *Verify your mobile number* and verify *this mobile number*`;
+  }
+  msg += `\n${step}. You will see ${owner === 'The owner' ? 'their' : `${owner}'s`} properties.\n\nThank you!`;
   return msg;
 };
 

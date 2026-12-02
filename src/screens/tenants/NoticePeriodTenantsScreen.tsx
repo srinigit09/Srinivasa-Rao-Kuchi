@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { formatDate, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -26,6 +26,7 @@ interface NoticeRow {
   expected_vacate_date: string;
   unit_number: string;
   building_name: string;
+  building_type: string;
   building_id: string;
 }
 
@@ -85,6 +86,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
       expected_vacate_date: t.expected_vacate_date,
       unit_number: formatUnitBed(t.units?.unit_number, t.bed_number, t.units?.buildings?.building_type, t.units?.bed_labels),
       building_name: t.units?.buildings?.name ?? '—',
+      building_type: t.units?.buildings?.building_type ?? 'pg',
       building_id: t.units?.building_id ?? '',
     }));
 
@@ -165,7 +167,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
         ListHeaderComponent={
           <View style={styles.searchRow}>
             <Ionicons name="search" size={16} color={COLORS.muted} />
-            <TextInput style={styles.searchInput} placeholder="Search tenant, unit..." placeholderTextColor={COLORS.muted} value={search} onChangeText={handleSearch} />
+            <TextInput style={styles.searchInput} placeholder="Search tenant, room..." placeholderTextColor={COLORS.muted} value={search} onChangeText={handleSearch} />
             {search.length > 0 && <TouchableOpacity onPress={() => { setSearch(''); setFiltered(tenants); }}><Ionicons name="close-circle" size={16} color={COLORS.muted} /></TouchableOpacity>}
           </View>
         }
@@ -183,7 +185,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.name}>{item.full_name}</Text>
-              <Text style={styles.meta}>🏠 {item.building_name} · {item.unit_number}</Text>
+              <Text style={styles.meta}>🏠 {propertyWithType(item.building_name, item.building_type)} · {item.unit_number}</Text>
               <Text style={styles.meta}>📞 {item.phone}</Text>
               <Text style={[styles.meta, { color: '#B45309', fontWeight: '600' }]}>
                 Vacating: {formatDate(item.expected_vacate_date)}

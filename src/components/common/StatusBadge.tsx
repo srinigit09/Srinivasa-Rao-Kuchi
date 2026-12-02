@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { STATUS_BG, STATUS_COLOR } from '../../constants';
+import { STATUS_BG, STATUS_COLOR, statusLabel } from '../../constants';
 
 interface Props {
   status: string;
@@ -9,7 +9,7 @@ interface Props {
 export default function StatusBadge({ status }: Props) {
   return (
     <View style={[styles.badge, { backgroundColor: STATUS_BG[status] ?? '#F3F4F6' }]}>
-      <Text style={[styles.text, { color: STATUS_COLOR[status] ?? '#374151' }]}>{status}</Text>
+      <Text style={[styles.text, { color: STATUS_COLOR[status] ?? '#374151' }]}>{statusLabel(status)}</Text>
     </View>
   );
 }

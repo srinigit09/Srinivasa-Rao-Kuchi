@@ -10,7 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { formatCurrency, formatDate, formatUnitBed } from '../../utils';
 import Card from '../../components/common/Card';
 
@@ -58,7 +58,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
     if (error) {
       Alert.alert('Error', error.message);
     } else {
-      Alert.alert('Notice Period Saved', `${tenant.full_name} is marked on notice until ${noticeVacateDate}. The unit will remain occupied until actual move-out.`);
+      Alert.alert('Notice Period Saved', `${tenant.full_name} is marked on notice until ${noticeVacateDate}. The room / flat will remain occupied until actual move-out.`);
       navigation.goBack();
     }
   };
@@ -71,7 +71,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
     if (isFuture) {
       Alert.alert(
         'Future Move-Out Date Detected',
-        `The date ${moveOutDate} is in the future. Would you like to record this as a Notice Period instead (keeps unit occupied until actual move-out), or immediately move-out?`,
+        `The date ${moveOutDate} is in the future. Would you like to record this as a Notice Period instead (keeps the room / flat occupied until actual move-out), or immediately move-out?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -89,7 +89,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
 
     Alert.alert(
       'Confirm Move-Out',
-      `Move out ${tenant?.full_name}?\n\nThis will complete move-out, free the unit as vacant, and record deposit refund.`,
+      `Move out ${tenant?.full_name}?\n\nThis will complete move-out, free the room / flat as vacant, and record deposit refund.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Confirm', style: 'destructive', onPress: processMovOut },
@@ -178,7 +178,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
         <Card title="Tenant">
           <Text style={styles.tenantName}>{tenant.full_name}</Text>
           <Text style={styles.tenantMeta}>
-            {tenant.units?.buildings?.name} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
+            {propertyWithType(tenant.units?.buildings?.name, tenant.units?.buildings?.building_type)} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
           </Text>
           <Text style={styles.tenantMeta}>Move-in: {formatDate(tenant.move_in_date)}</Text>
         </Card>
@@ -206,7 +206,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
 
         <Card title="Notice Period / Expected Vacating">
           <Text style={{ fontSize: 13, color: COLORS.muted, marginBottom: 8 }}>
-            If the resident is currently serving notice period, set their expected vacating date here. The unit stays Occupied until final move-out.
+            If the resident is currently serving notice period, set their expected vacating date here. The room / flat stays Occupied until final move-out.
           </Text>
           <DatePickerField
             label="Expected Vacating Date (Notice Period)"
@@ -230,7 +230,7 @@ export default function MoveOutScreen({ navigation, route }: Props) {
           />
           <FormField
             label="Notes (optional)"
-            placeholder="Condition of unit, final remarks"
+            placeholder="Condition of room / flat, final remarks"
             multiline
             numberOfLines={3}
             value={notes}

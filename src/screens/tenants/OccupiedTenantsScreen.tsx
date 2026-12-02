@@ -8,7 +8,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
+import { BuildingType } from '../../types';
 import { formatDate, formatMoveIn, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -24,14 +25,14 @@ interface OccupiedRow {
   move_in_date: string;
   unit_number: string;
   building_name: string;
-  building_type: 'residential' | 'pg';
+  building_type: BuildingType;
   building_id: string;
 }
 
 interface BuildingSummary {
   id: string;
   name: string;
-  building_type: 'residential' | 'pg';
+  building_type: BuildingType;
 }
 
 export default function OccupiedTenantsScreen({ navigation, route }: Props) {
@@ -85,7 +86,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
       move_in_date: t.move_in_date,
       unit_number: formatUnitBed(t.units?.unit_number, t.bed_number, t.units?.buildings?.building_type, t.units?.bed_labels),
       building_name: t.units?.buildings?.name ?? '—',
-      building_type: t.units?.buildings?.building_type ?? 'residential',
+      building_type: t.units?.buildings?.building_type ?? 'pg',
       building_id: t.units?.building_id ?? '',
     }));
 
@@ -174,7 +175,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
             <Ionicons name="search" size={16} color={COLORS.muted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search tenant, unit..."
+              placeholder="Search tenant, room..."
               placeholderTextColor={COLORS.muted}
               value={search}
               onChangeText={handleSearch}
@@ -190,7 +191,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
           <View style={styles.empty}>
             <Ionicons name="people-outline" size={48} color={COLORS.border} />
             <Text style={styles.emptyTitle}>No active tenants</Text>
-            <Text style={styles.emptyText}>Add tenants to occupied units.</Text>
+            <Text style={styles.emptyText}>Add tenants to occupied rooms / flats.</Text>
           </View>
         )}
         renderItem={({ item }) => (
@@ -204,7 +205,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
             <View style={{ flex: 1 }}>
               <Text style={styles.name}>{item.full_name}</Text>
               <Text style={styles.meta}>
-                {item.building_type === 'pg' ? '🏨' : '🏠'} {item.building_name} · {item.unit_number}
+                {item.building_type === 'pg' ? '🏨' : '🏠'} {propertyWithType(item.building_name, item.building_type)} · {item.unit_number}
               </Text>
               <Text style={styles.meta}>📞 {item.phone}</Text>
               <Text style={styles.meta}>{formatMoveIn(item.move_in_date)}</Text>

@@ -8,7 +8,7 @@ import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS, STATUS_COLOR, STATUS_BG } from '../../constants';
+import { COLORS, STATUS_COLOR, STATUS_BG, propertyWithType } from '../../constants';
 import { MaintenanceRequest, MaintenanceStatus } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -51,7 +51,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
     if (!user) return;
     let query = supabase
       .from('maintenance_requests')
-      .select('*, buildings(name), units(unit_number), tenants(full_name)')
+      .select('*, buildings(name, building_type), units(unit_number), tenants(full_name)')
       .eq('owner_id', ownerId)
       .order('created_at', { ascending: false });
 
@@ -63,6 +63,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
     const enriched = (data ?? []).map((r: any) => ({
       ...r,
       building_name: r.buildings?.name ?? 'Property',
+      building_type: r.buildings?.building_type,
       unit_number: r.units?.unit_number ?? 'General / Common Area',
       tenant_name: r.tenants?.full_name ?? r.reported_by ?? 'Owner/Resident',
     }));
@@ -70,7 +71,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
   }, [user, filterBuildingId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  useCloseOnBlur(() => multi.clear());
+  useCloseOnBlur(() => { multi.clear(); setSelectedStatus('All'); });
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const confirmDeleteSelected = () => {
@@ -212,7 +213,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
                 <View style={styles.titleWrap}>
                   <Text style={styles.cardTitle}>{item.title}</Text>
                   <Text style={styles.locationText}>
-                    📍 {item.building_name} · {item.unit_number}
+                    📍 {item.building_type ? propertyWithType(item.building_name, item.building_type) : item.building_name} · {item.unit_number}
                   </Text>
                 </View>
 

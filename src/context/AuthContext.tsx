@@ -17,12 +17,15 @@ export interface TeamMembership {
   owner_id: string;
   owner_name: string | null;
   owner_upi: string | null;
+  owner_upi_phone?: string | null;
   role_name: string;
   all_properties: boolean;
   building_ids: string[];
   can_add_residents: boolean;
   can_record_payments: boolean;
   can_manage_residents: boolean;
+  can_manage_property?: boolean;   // Co-owner level
+  can_view_revenue?: boolean;
 }
 
 interface AuthContextType {

@@ -8,7 +8,7 @@ import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { SocietyNotice } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
@@ -42,7 +42,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
     if (!user) return;
     let query = supabase
       .from('society_notices')
-      .select('*, buildings(name)')
+      .select('*, buildings(name, building_type)')
       .eq('owner_id', ownerId)
       .order('publish_date', { ascending: false });
 
@@ -54,6 +54,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
     const enriched = (data ?? []).map((n: any) => ({
       ...n,
       building_name: n.buildings?.name ?? 'Property / Society',
+      building_type: n.buildings?.building_type,
     }));
     setNotices(enriched);
   }, [user, filterBuildingId]);
@@ -161,7 +162,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
               </View>
 
               <Text style={styles.noticeTitle}>{item.title}</Text>
-              <Text style={styles.societySub}>🏛️ {item.building_name}</Text>
+              <Text style={styles.societySub}>🏛️ {item.building_type ? propertyWithType(item.building_name, item.building_type) : item.building_name}</Text>
 
               <Text style={styles.noticeContent}>{item.content}</Text>
 

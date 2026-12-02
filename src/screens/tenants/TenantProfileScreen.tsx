@@ -9,9 +9,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
-import { COLORS } from '../../constants';
+import { COLORS, propertyTypeLabel, propertyWithType } from '../../constants';
 import { Tenant, Payment } from '../../types';
-import { formatCurrency, formatDate, formatMonth, formatMoveIn, formatUnitBed, bedLabel, openWhatsApp, buildReminderMessage } from '../../utils';
+import { formatCurrency, formatDate, formatMonth, formatMoveIn, formatUnitBed, bedLabel, openWhatsApp, buildReminderMessage, ownerUpiDetails } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import StatusBadge from '../../components/common/StatusBadge';
 import Card from '../../components/common/Card';
@@ -40,7 +40,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
         unit_number: (t as any).units?.unit_number,
         building_name: (t as any).units?.buildings?.name,
         building_id: (t as any).units?.buildings?.id,
-        building_type: (t as any).units?.buildings?.building_type ?? 'residential',
+        building_type: (t as any).units?.buildings?.building_type ?? 'pg',
         rent_per_bed: (t as any).units?.rent_per_bed,
         bed_labels: (t as any).units?.bed_labels,
       });
@@ -67,7 +67,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
       unitNumber: tenant.unit_number ?? '',
       month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
       amountDue: effectiveDue,
-      upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
+      ...ownerUpiDetails(profile, team),
     });
     openWhatsApp(tenant.phone, msg);
   };
@@ -98,7 +98,7 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
             </View>
           </View>
           <Text style={styles.tenantMeta}>📞 {tenant.phone}</Text>
-          <Text style={styles.tenantMeta}>📍 {tenant.building_name} · Unit {formatUnitBed(tenant.unit_number, tenant.bed_number, tenant.building_type, (tenant as any).bed_labels)}</Text>
+          <Text style={styles.tenantMeta}>📍 {propertyWithType(tenant.building_name, tenant.building_type)} · Room / Flat {formatUnitBed(tenant.unit_number, tenant.bed_number, tenant.building_type, (tenant as any).bed_labels)}</Text>
           <Text style={styles.tenantMeta}>
             📅 {formatMoveIn(tenant.move_in_date)}
             {tenant.stay_type && !isOwner ? ` · ${tenant.stay_type.toUpperCase()} STAY` : ''}
@@ -149,10 +149,46 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
         )}
       </View>
 
+      {/* Recent Payments */}
+      {payments.length > 0 && (
+        <Card title="Recent Transactions & Receipts">
+          {payments.slice(0, 5).map((p, i) => (
+            <View key={p.id} style={[styles.payRow, i > 0 && styles.topBorder]}>
+              <TouchableOpacity
+                style={{ flex: 1 }}
+                onPress={() => navigation.navigate('Receipt', { paymentId: p.id })}
+              >
+                <Text style={styles.payMonth}>{formatMonth(p.payment_month)}</Text>
+                <Text style={styles.payAmt}>
+                  Paid: {formatCurrency(p.amount_paid + (p.advance_paid ?? 0))} · Total Due: {formatCurrency(p.amount_due)}
+                </Text>
+              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <StatusBadge status={p.status} />
+                {canRecordPayments && (
+                  <TouchableOpacity
+                    style={styles.editPayBtn}
+                    onPress={() => navigation.navigate('RecordPayment', { tenantId, paymentId: p.id })}
+                  >
+                    <Text style={styles.editPayBtnText}>✏️</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          ))}
+          {payments.length > 5 && (
+            <TouchableOpacity style={styles.viewAll} onPress={() => navigation.navigate('PaymentHistory', { tenantId })}>
+              <Text style={styles.viewAllText}>View complete history ({payments.length} transactions) →</Text>
+            </TouchableOpacity>
+          )}
+        </Card>
+      )}
+
       {/* Stay details */}
       <Card title="Stay Details">
         <Row label="Property" value={tenant.building_name ?? '—'} />
-        <Row label="Unit / Room" value={tenant.unit_number ?? '—'} />
+        <Row label="Property Type" value={propertyTypeLabel(tenant.building_type)} />
+        <Row label="Room / Flat" value={tenant.unit_number ?? '—'} />
         {tenant.building_type === 'pg' && (
           <Row label="Bed Number" value={tenant.bed_number ? `Bed ${bedLabel((tenant as any).bed_labels, tenant.bed_number)}` : 'Not assigned'} />
         )}
@@ -188,40 +224,6 @@ export default function TenantProfileScreen({ navigation, route }: Props) {
         <Row label="Notes" value={tenant.notes || '—'} />
       </Card>
 
-      {/* Recent Payments */}
-      {payments.length > 0 && (
-        <Card title="Recent Transactions & Receipts">
-          {payments.slice(0, 5).map((p, i) => (
-            <View key={p.id} style={[styles.payRow, i > 0 && styles.topBorder]}>
-              <TouchableOpacity
-                style={{ flex: 1 }}
-                onPress={() => navigation.navigate('Receipt', { paymentId: p.id })}
-              >
-                <Text style={styles.payMonth}>{formatMonth(p.payment_month)}</Text>
-                <Text style={styles.payAmt}>
-                  Paid: {formatCurrency(p.amount_paid + (p.advance_paid ?? 0))} · Total Due: {formatCurrency(p.amount_due)}
-                </Text>
-              </TouchableOpacity>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <StatusBadge status={p.status} />
-                {canRecordPayments && (
-                  <TouchableOpacity
-                    style={styles.editPayBtn}
-                    onPress={() => navigation.navigate('RecordPayment', { tenantId, paymentId: p.id })}
-                  >
-                    <Text style={styles.editPayBtnText}>✏️</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          ))}
-          {payments.length > 5 && (
-            <TouchableOpacity style={styles.viewAll} onPress={() => navigation.navigate('PaymentHistory', { tenantId })}>
-              <Text style={styles.viewAllText}>View complete history ({payments.length} transactions) →</Text>
-            </TouchableOpacity>
-          )}
-        </Card>
-      )}
       <View style={{ height: 32 }} />
     </ScrollView>
   );

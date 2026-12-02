@@ -178,7 +178,7 @@ export default function EditTenantScreen({ navigation, route }: Props) {
         {!isOwner && (
           <FormField
             label="Rent Override (₹, optional)"
-            placeholder="Leave blank to use unit default"
+            placeholder="Leave blank to use room / flat default"
             keyboardType="decimal-pad"
             value={rentOverride}
             onChangeText={setRentOverride}

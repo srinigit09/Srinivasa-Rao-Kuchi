@@ -6,7 +6,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { supabase } from '../../lib/supabase';
-import { COLORS } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { Payment } from '../../types';
 import { formatCurrency, formatDate, formatMonth, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -51,7 +51,7 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
               <View style={styles.header}>
                 <Text style={styles.name}>{tenant.full_name}</Text>
                 <Text style={styles.meta}>
-                  {tenant.units?.buildings?.name} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
+                  {propertyWithType(tenant.units?.buildings?.name, tenant.units?.buildings?.building_type)} · {formatUnitBed(tenant.units?.unit_number, tenant.bed_number, tenant.units?.buildings?.building_type, tenant.units?.bed_labels)}
                 </Text>
               </View>
             )}

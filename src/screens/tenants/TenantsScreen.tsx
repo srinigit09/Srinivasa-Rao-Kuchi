@@ -9,10 +9,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS, PROPERTY_TYPES } from '../../constants';
+import { COLORS, PROPERTY_TYPES, statusLabel, propertyWithType } from '../../constants';
 import { Tenant, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
-import { formatMoveIn, showAlert, openWhatsApp, buildReminderMessage, formatUnitBed } from '../../utils';
+import { formatMoveIn, showAlert, openWhatsApp, buildReminderMessage, formatUnitBed, ownerUpiDetails } from '../../utils';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
 import { SelectCheckbox, SelectAllRow, SelectionActionBar, listBottomPad } from '../../components/common/SelectionBar';
@@ -48,6 +48,11 @@ export default function TenantsScreen({ navigation, route }: Props) {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [filtered, setFiltered] = useState<Tenant[]>([]);
   const [search, setSearch] = useState('');
+  // load() is memoised on the property only, so it reads the live search / filter through refs
+  const searchRef = useRef('');
+  searchRef.current = search;
+  const filterTypeRef = useRef<'ALL' | 'tenant' | 'owner_occupant' | 'guest'>('ALL');
+  filterTypeRef.current = filterType;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const multi = useMultiSelect();
@@ -140,7 +145,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
     setRentState(state);
 
     setTenants(enriched);
-    applyFilters(enriched, search, filterType);
+    applyFilters(enriched, searchRef.current, filterTypeRef.current);
     setLoading(false);
   }, [user, selectedBuildingId]);
 
@@ -181,7 +186,16 @@ export default function TenantsScreen({ navigation, route }: Props) {
     }
   }, [load, route.params]));
   // Leaving the screen closes the dropdown and ends selection mode
-  useCloseOnBlur(() => { setDropdownOpen(false); multi.clear(); });
+  // Also clears the search box and type filter, so the list is fresh next time
+  useCloseOnBlur(() => {
+    setDropdownOpen(false);
+    multi.clear();
+    searchRef.current = '';
+    filterTypeRef.current = 'ALL';
+    setSearch('');
+    setFilterType('ALL');
+    setFiltered(tenants);
+  });
 
   const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
 
@@ -190,7 +204,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
     if (ids.length === 0) return;
     showAlert(
       `Delete ${ids.length} resident${ids.length > 1 ? 's' : ''}?`,
-      'Their payment records are deleted too, and their units are freed. This cannot be undone.',
+      'Their payment records are deleted too, and their rooms / flats are freed. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -212,7 +226,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
   const deleteOne = (item: { id: string; full_name: string }) => guard(() => {
     showAlert(
       `Delete ${item.full_name}?`,
-      'Their payment records are deleted too, and their unit is freed. This cannot be undone.',
+      'Their payment records are deleted too, and their room / flat is freed. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -242,7 +256,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
       unitNumber: t.unit_number ?? '',
       month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
       amountDue: due,
-      upiId: (team ? team.owner_upi : profile?.upi_id) ?? undefined,
+      ...ownerUpiDetails(profile, team),
     }));
   };
 
@@ -375,7 +389,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
               <Ionicons name="search" size={18} color={COLORS.muted} style={styles.searchIcon} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search resident name, unit, phone..."
+                placeholder="Search resident name, room, phone..."
                 placeholderTextColor={COLORS.muted}
                 value={search}
                 onChangeText={handleSearch}
@@ -436,13 +450,13 @@ export default function TenantsScreen({ navigation, route }: Props) {
                       </View>
                     </View>
                     <Text style={styles.meta}>
-                      📍 {item.building_name} · Unit {formatUnitBed(item.unit_number, item.bed_number, item.building_type, (item as any).bed_labels)}
+                      📍 {propertyWithType(item.building_name, item.building_type)} · Room / Flat {formatUnitBed(item.unit_number, item.bed_number, item.building_type, (item as any).bed_labels)}
                     </Text>
                     <Text style={styles.meta}>📞 {item.phone} · {formatMoveIn(item.move_in_date)}</Text>
                   </View>
                 </TouchableOpacity>
                 <View style={styles.cardActions}>
-                  {/* This month's rent: Paid / Partial / Due, just before the edit icon */}
+                  {/* This month's rent: Paid / Partially Paid / Due, just before the edit icon */}
                   {(() => {
                     const label = rentState[item.id]?.label ?? 'Due';
                     const c = label === 'Paid' ? COLORS.success : label === 'Partial' ? COLORS.warning : COLORS.danger;
@@ -457,13 +471,13 @@ export default function TenantsScreen({ navigation, route }: Props) {
                           accessibilityRole="link"
                           accessibilityLabel={`Record payment for ${item.full_name}`}
                         >
-                          <Text style={[styles.statusChipText, { color: c, textDecorationLine: 'underline' }]}>{label}</Text>
+                          <Text style={[styles.statusChipText, { color: c, textDecorationLine: 'underline' }]}>{statusLabel(label)}</Text>
                         </TouchableOpacity>
                       );
                     }
                     return (
                       <View style={chipStyle}>
-                        <Text style={[styles.statusChipText, { color: c }]}>{label}</Text>
+                        <Text style={[styles.statusChipText, { color: c }]}>{statusLabel(label)}</Text>
                       </View>
                     );
                   })()}

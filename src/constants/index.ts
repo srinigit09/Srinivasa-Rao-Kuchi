@@ -23,28 +23,17 @@ export const COLORS = {
   bg: '#F3F4F6',
 };
 
+/** Short property type text (no emoji) for places that show a property name, e.g. "PG/Hostel". */
+export const propertyTypeLabel = (type?: BuildingType | string | null): string => {
+  const badge = PROPERTY_TYPES.find(p => p.id === type)?.badge;
+  return badge ? badge.split(' ').slice(1).join(' ') : 'Property';
+};
+
+/** "Sunrise Heights (PG/Hostel)": a property name followed by its type. */
+export const propertyWithType = (name?: string | null, type?: BuildingType | string | null): string =>
+  `${name ?? '—'} (${propertyTypeLabel(type)})`;
+
 export const PROPERTY_TYPES: { id: BuildingType; label: string; icon: string; subtitle: string; badge: string }[] = [
-  {
-    id: 'individual_house',
-    label: 'Individual House',
-    icon: 'home',
-    subtitle: 'Independent Villa, Bungalow, Row House',
-    badge: '🏡 House',
-  },
-  {
-    id: 'residential',
-    label: 'Multi-storied (Flats)',
-    icon: 'business',
-    subtitle: 'Multi-floor flat building / floors',
-    badge: '🏢 Multi-story',
-  },
-  {
-    id: 'commercial',
-    label: 'Commercial Property',
-    icon: 'briefcase',
-    subtitle: 'Shops, Offices, Showrooms, Warehouses, Complexes',
-    badge: '💼 Commercial',
-  },
   {
     id: 'pg',
     label: 'PG / Hostel',
@@ -65,6 +54,20 @@ export const PROPERTY_TYPES: { id: BuildingType; label: string; icon: string; su
     icon: 'shield-checkmark',
     subtitle: 'Association, Amenities, Security, Society dues',
     badge: '🏰 Community',
+  },
+  {
+    id: 'individual_house',
+    label: 'Individual House',
+    icon: 'home',
+    subtitle: 'Independent Villa, Bungalow, Row House',
+    badge: '🏡 House',
+  },
+  {
+    id: 'commercial',
+    label: 'Commercial Property',
+    icon: 'briefcase',
+    subtitle: 'Shops, Offices, Showrooms, Warehouses, Complexes',
+    badge: '💼 Commercial',
   },
 ];
 
@@ -138,6 +141,10 @@ export const SOCIETY_NOTICE_CATEGORIES = [
   'Rules',
 ] as const;
 
+/** What the user sees for a payment status. Stored values stay 'Paid' / 'Partial' (and the Residents list's 'Due'). */
+export const statusLabel = (status: string): string =>
+  status === 'Paid' ? 'Fully Paid' : status === 'Partial' ? 'Partially Paid' : status === 'Due' ? 'Unpaid' : status;
+
 export const STATUS_COLOR: Record<string, string> = {
   Paid: '#16A34A',
   Partial: '#D97706',
@@ -164,6 +171,9 @@ export const MONTHS = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December',
 ];
+
+// Where team members install the app from (Play Store / App Store / web link). Sent in the team invite message.
+export const APP_DOWNLOAD_URL = process.env.EXPO_PUBLIC_APP_DOWNLOAD_URL ?? '';
 
 export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 export const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';

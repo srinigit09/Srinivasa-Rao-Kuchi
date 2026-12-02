@@ -1,9 +1,8 @@
 export type BuildingType =
-  | 'residential'          // Multi-storied (Flats)
-  | 'individual_house'     // Individual House / Independent Villa
   | 'pg'                   // PG / Hostel
   | 'apartment'            // Standalone Apartment (Owner + Tenant mixed)
   | 'gated_community'      // Gated Community / Society
+  | 'individual_house'     // Individual House / Independent Villa
   | 'commercial';          // Commercial Property (Shops, Offices, Warehouses, Showrooms)
 
 export type ResidentType = 'tenant' | 'owner_occupant' | 'guest';
@@ -76,6 +75,7 @@ export interface Profile {
   subscription_starts_at?: string | null;
   subscription_expires_at?: string | null;
   upi_id: string | null;
+  upi_phone?: string | null;
   bank_name: string | null;
   bank_account: string | null;
   bank_ifsc: string | null;
@@ -178,6 +178,7 @@ export interface Payment {
   tenant_phone?: string;
   unit_number?: string;
   building_name?: string;
+  building_type?: BuildingType | string;
   resident_type?: ResidentType;
 }
 
@@ -203,6 +204,7 @@ export interface MaintenanceRequest {
   created_at: string;
   // joined
   building_name?: string;
+  building_type?: BuildingType | string;
   unit_number?: string;
   tenant_name?: string;
 }
@@ -235,6 +237,7 @@ export interface SocietyNotice {
   created_at: string;
   // joined
   building_name?: string;
+  building_type?: BuildingType | string;
 }
 
 export interface MonthlySummary {
