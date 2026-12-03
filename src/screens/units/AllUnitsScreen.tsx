@@ -30,6 +30,7 @@ interface UnitRow {
   id: string;
   unit_number: string;
   unit_type: string;
+  furnishing: string;
   is_vacant: boolean;
   rent_per_bed: number;
   total_beds: number;
@@ -101,7 +102,7 @@ export default function AllUnitsScreen({ navigation }: Props) {
     const { data } = await supabase
       .from('units')
       .select(`
-        id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, bed_labels,
+        id, unit_number, unit_type, furnishing, is_vacant, rent_per_bed, total_beds, bed_labels,
         buildings(id, name, building_type),
         tenants(id, full_name, is_active, bed_number)
       `)
@@ -115,6 +116,7 @@ export default function AllUnitsScreen({ navigation }: Props) {
         id: u.id,
         unit_number: u.unit_number,
         unit_type: u.unit_type,
+        furnishing: u.furnishing ?? 'Unfurnished',
         is_vacant: u.is_vacant,
         rent_per_bed: u.rent_per_bed,
         total_beds: u.total_beds,
@@ -178,6 +180,7 @@ export default function AllUnitsScreen({ navigation }: Props) {
     setFiltered(units.filter(u =>
       u.unit_number.toLowerCase().includes(lower) ||
       u.unit_type.toLowerCase().includes(lower) ||
+      u.furnishing.toLowerCase().includes(lower) ||
       (u.tenant_name ?? '').toLowerCase().includes(lower)
     ));
   };
@@ -310,7 +313,7 @@ export default function AllUnitsScreen({ navigation }: Props) {
             >
               <View style={{ flex: 1 }}>
                 <Text style={styles.unitNum}>{item.unit_number}</Text>
-                <Text style={styles.unitType}>{item.unit_type}</Text>
+                <Text style={styles.unitType}>{item.unit_type} · {item.furnishing}</Text>
                 <Text style={styles.rent}>{rentLabel}</Text>
                 {bedsLabel && <Text style={styles.beds}>{bedsLabel}</Text>}
                 {isPG && item.active_tenants.map(t => (
@@ -357,7 +360,7 @@ export default function AllUnitsScreen({ navigation }: Props) {
               <>
                 <View style={styles.sheetHandle} />
                 <Text style={styles.sheetTitle}>{vacantSheet.unit_number}</Text>
-                <Text style={styles.sheetSub}>{vacantSheet.unit_type} · {propertyWithType(vacantSheet.building_name, vacantSheet.building_type)}</Text>
+                <Text style={styles.sheetSub}>{vacantSheet.unit_type} · {vacantSheet.furnishing} · {propertyWithType(vacantSheet.building_name, vacantSheet.building_type)}</Text>
 
                 <View style={styles.sheetDivider} />
 

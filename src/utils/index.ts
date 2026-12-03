@@ -67,6 +67,15 @@ export const currentMonthDate = (): string => {
   return _formatYMD(new Date(now.getFullYear(), now.getMonth(), 1));
 };
 
+/** Checks an ID number against the chosen proof type. Returns the cleaned number, or an error message. */
+export const checkIdNumber = (idType: string, raw: string): { value: string } | { error: string } => {
+  const compact = raw.replace(/[\s-]/g, '').toUpperCase();
+  if (!compact) return { error: `Enter the ${idType} number` };
+  if (idType === 'Aadhaar') return /^\d{12}$/.test(compact) ? { value: compact } : { error: 'Aadhaar number must be 12 digits' };
+  if (idType === 'PAN') return /^[A-Z]{5}\d{4}[A-Z]$/.test(compact) ? { value: compact } : { error: 'Enter a valid PAN, like ABCDE1234F' };
+  return /^[A-Z0-9/]{5,20}$/.test(compact) ? { value: compact } : { error: `Enter a valid ${idType} number` };
+};
+
 export const openWhatsApp = (phone: string, message: string) => {
   const cleaned = phone.replace(/\D/g, '');
   const intl = cleaned.startsWith('91') ? cleaned : `91${cleaned}`;

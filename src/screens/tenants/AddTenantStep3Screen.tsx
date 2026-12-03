@@ -10,8 +10,8 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
-import { COLORS, RESIDENT_TYPES } from '../../constants';
-import { formatCurrency, formatDate, showAlert, openWhatsApp, buildReminderMessage, ownerUpiDetails } from '../../utils';
+import { COLORS } from '../../constants';
+import { formatCurrency, showAlert, buildReminderMessage, ownerUpiDetails } from '../../utils';
 
 type Props = {
   navigation: NativeStackNavigationProp<AppStackParamList, 'AddTenantStep3'>;
@@ -65,6 +65,11 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
   };
 
   const effectiveRent = rentOverride ? parseFloat(rentOverride) || 0 : unitRent;
+
+  // A shown phone error goes as soon as the number is corrected (or cleared)
+  useEffect(() => {
+    if (errors.emergencyPhone && (!emergencyPhone.trim() || emergencyPhone.replace(/\D/g, '').length >= 10)) setErrors({});
+  }, [emergencyPhone]);
 
   const save = async () => {
     if (submitting.current) return;   // block duplicate taps
@@ -168,45 +173,28 @@ export default function AddTenantStep3Screen({ navigation, route }: Props) {
 
     resetForm();
 
-    // Success popup with the resident's details; OK returns to the Add Resident page
-    const typeLabel = RESIDENT_TYPES.find(r => r.id === (td.residentType || 'tenant'))?.label ?? 'Tenant';
+    // No popup: go straight back to the Add Resident page with the same room selected, so the next
+    // resident can be added. The page reloads (a bed that was just taken shows as taken, and a room
+    // that is now full drops out), and shows a short "added" note with an optional WhatsApp link.
     const unitLabel = (unitData as any)?.unit_number ?? '';
     const buildingName = (unitData as any)?.buildings?.name ?? '';
-    const details = [
-      `Name: ${td.fullName}`,
-      `Type: ${typeLabel}`,
-      `Mobile: ${td.phone}`,
-      `Room / Flat: ${unitLabel}${buildingName ? ` — ${buildingName}` : ''}`,
-      ...(bedNumber ? [`Bed: ${bedNumber}`] : []),
-      `Rent: ${formatCurrency(effectiveRent)}${isPG ? ' / bed' : ' / month'}`,
-      `Deposit: ${formatCurrency(deposit ? parseFloat(deposit) || 0 : 0)}`,
-      `Move-in: ${formatDate(moveInDate)}`,
-    ].join('\n');
-    // OK goes back to the Add Resident page with the same room still selected (it is reloaded, so a
-    // bed that was just taken shows as taken, and a room that is now full is dropped from the list)
-    const backToAdd = () => navigation.popTo('AddNewTenant', {
+    const now = new Date();
+    const noticeMessage = buildReminderMessage({
+      tenantName: td.fullName,
+      buildingName,
+      unitNumber: unitLabel,
+      month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
+      amountDue: effectiveRent,
+      ...ownerUpiDetails(profile, team),
+    });
+    navigation.popTo('AddNewTenant', {
       preselectedBuildingId: buildingId,
       preselectedUnitId: unitId,
       saved: Date.now(),
+      addedNote: `${td.fullName} added to ${unitLabel}${bedNumber ? `, bed ${bedNumber}` : ''}.`,
+      noticePhone: td.phone,
+      noticeMessage,
     });
-    // Second button opens WhatsApp with the payment notice for the new resident (the app cannot send
-    // WhatsApp messages by itself; this opens the chat with the message filled in, ready to send).
-    const sendNotice = () => {
-      const now = new Date();
-      openWhatsApp(td.phone, buildReminderMessage({
-        tenantName: td.fullName,
-        buildingName,
-        unitNumber: unitLabel,
-        month: `${now.toLocaleString('default', { month: 'long' })} ${now.getFullYear()}`,
-        amountDue: effectiveRent,
-        ...ownerUpiDetails(profile, team),
-      }));
-      backToAdd();
-    };
-    showAlert('Tenant Added Successfully', `${details}\n\nSend the payment notice on WhatsApp now?`, [
-      { text: 'Not now', style: 'cancel', onPress: backToAdd },
-      { text: 'Send on WhatsApp', onPress: sendNotice },
-    ]);
   };
 
   return (

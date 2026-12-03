@@ -94,7 +94,7 @@ export default function AddEditMaintenanceRequestScreen({ navigation, route }: P
     }
   }, [requestId]);
 
-  const validate = () => {
+  const getErrors = () => {
     const e: Record<string, string> = {};
     if (!buildingId) e.buildingId = 'Please select a property';
     if (!title.trim()) e.title = 'Title / Issue summary is required';
@@ -103,9 +103,17 @@ export default function AddEditMaintenanceRequestScreen({ navigation, route }: P
       const cleanVPhone = vendorPhone.replace(/\D/g, '');
       if (cleanVPhone.length < 10) e.vendorPhone = 'Enter a valid 10-digit phone number';
     }
+    return e;
+  };
+  const validate = () => {
+    const e = getErrors();
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+  // Once errors are showing, keep them in step with what is typed: a fixed field loses its error at once
+  useEffect(() => {
+    if (Object.keys(errors).length) setErrors(getErrors());
+  }, [buildingId, title, description, vendorPhone]);
 
   const save = async () => {
     if (!validate()) return;

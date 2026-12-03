@@ -99,6 +99,7 @@ export const COMMERCIAL_UNIT_TYPES = [
   'Industrial Shed',
 ] as const;
 
+export const FURNISHING_OPTIONS = ['Unfurnished', 'Semi-Furnished', 'Fully-Furnished'] as const;
 export const PG_UNIT_TYPES = ['Single', '2-Sharing', '3-Sharing', '4-Sharing', '5-Sharing'] as const;
 export const PAYMENT_MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'] as const;
 export const ID_TYPES = ['Aadhaar', 'PAN', 'Passport', 'Driving License'] as const;

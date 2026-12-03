@@ -13,7 +13,7 @@ import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { useSubscription } from '../../hooks/useSubscription';
 import { usePermissions } from '../../hooks/usePermissions';
 import { shouldShowExpiryReminder } from '../../lib/expiryReminder';
-import { COLORS, PROPERTY_TYPES } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { formatCurrency, showAlert } from '../../utils';
 import Card from '../../components/common/Card';
 import SubscriptionBanner from '../../components/common/SubscriptionBanner';
@@ -306,11 +306,6 @@ export default function DashboardScreen({ navigation }: Props) {
   const navToUnits    = () => navigation.navigate('AllUnits', buildingParam);
   const navToOccupied = () => navigation.navigate('OccupiedTenants', buildingParam);
 
-  const getPropBadge = (type?: BuildingType) => {
-    const p = PROPERTY_TYPES.find(x => x.id === type);
-    return p ? p.badge : '🏢 Property';
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.primaryDark }}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.primaryDark} />
@@ -350,13 +345,12 @@ export default function DashboardScreen({ navigation }: Props) {
           >
             <Ionicons name="business-outline" size={16} color="#fff" />
             <View style={{ flex: 1 }}>
-              <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-              {selectedBuilding && (
-                <Text style={styles.dropdownSubLabel}>
-                  {getPropBadge(selectedBuilding.building_type)}
-                  {selectedBuilding.society_name ? ` · ${selectedBuilding.society_name}` : ''}
-                </Text>
-              )}
+              <Text style={styles.dropdownLabel} numberOfLines={1}>
+                {selectedBuilding ? propertyWithType(selectedBuilding.name, selectedBuilding.building_type) : dropdownLabel}
+              </Text>
+              {selectedBuilding?.society_name ? (
+                <Text style={styles.dropdownSubLabel} numberOfLines={1}>{selectedBuilding.society_name}</Text>
+              ) : null}
             </View>
             <Ionicons name={dropdownArrow(dropdownOpen, dropdownBuildings.length > 0)} size={16} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
@@ -375,11 +369,13 @@ export default function DashboardScreen({ navigation }: Props) {
                     <Ionicons name="business-outline" size={16} color={isSelected ? COLORS.primary : 'rgba(255,255,255,0.7)'} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.dropdownListItemText, isSelected && styles.dropdownListItemTextActive]}>
-                        {item.name}
+                        {propertyWithType(item.name, item.building_type)}
                       </Text>
-                      <Text style={styles.dropdownListItemSub}>
-                        {getPropBadge(item.building_type)}{item.total_units != null ? ` · ${item.total_units} rooms / flats · ${item.vacant_units} vacant` : ""}
-                      </Text>
+                      {item.total_units != null ? (
+                        <Text style={styles.dropdownListItemSub}>
+                          {item.total_units} rooms / flats · {item.vacant_units} vacant
+                        </Text>
+                      ) : null}
                     </View>
                     {isSelected && <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />}
                   </TouchableOpacity>

@@ -80,16 +80,24 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
     }
   }, [editId]);
 
-  const validate = () => {
+  const getErrors = () => {
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = 'Property name is required';
     if (gatePhone.trim()) {
       const cleanGate = gatePhone.replace(/\D/g, '');
       if (cleanGate.length < 10) e.gatePhone = 'Enter a valid 10-digit phone number';
     }
+    return e;
+  };
+  const validate = () => {
+    const e = getErrors();
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+  // Once errors are showing, keep them in step with what is typed: a fixed field loses its error at once
+  useEffect(() => {
+    if (Object.keys(errors).length) setErrors(getErrors());
+  }, [name, gatePhone]);
 
   const save = async () => {
     if (!validate()) return;

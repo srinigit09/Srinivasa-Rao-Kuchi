@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { COLORS, PROPERTY_TYPES, statusLabel, propertyWithType } from '../../constants';
+import { COLORS, statusLabel, propertyWithType } from '../../constants';
 import { Payment, BuildingType } from '../../types';
 import { formatCurrency, formatMonth, showAlert } from '../../utils';
 import { sharePdf, safeFileName } from '../../lib/sharePdf';
@@ -336,11 +336,6 @@ export default function ReportsScreen(_props: Props) {
     }
   };
 
-  const getPropBadge = (type?: BuildingType) => {
-    const p = PROPERTY_TYPES.find(x => x.id === type);
-    return p ? p.badge : '🏢 Property';
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.primaryDark }}>
       <DropdownBackdrop visible={buildingDropdown} onPress={() => setBuildingDropdown(false)} />
@@ -355,10 +350,9 @@ export default function ReportsScreen(_props: Props) {
           <TouchableOpacity style={styles.dropdownTriggerRow} onPress={() => { if (buildings.length > 0) setBuildingDropdown(v => !v); }} activeOpacity={0.8}>
             <Ionicons name="business" size={16} color="#fff" />
             <View style={{ flex: 1 }}>
-              <Text style={styles.dropdownLabel} numberOfLines={1}>{dropdownLabel}</Text>
-              {selectedBuilding && (
-                <Text style={styles.dropdownListItemSub} numberOfLines={1}>{getPropBadge(selectedBuilding.building_type)}</Text>
-              )}
+              <Text style={styles.dropdownLabel} numberOfLines={1}>
+                {selectedBuildingId !== 'ALL' && selectedBuilding ? propertyWithType(selectedBuilding.name, selectedBuilding.building_type) : dropdownLabel}
+              </Text>
             </View>
             <Ionicons name={dropdownArrow(buildingDropdown, buildings.length > 0)} size={16} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
@@ -382,9 +376,9 @@ export default function ReportsScreen(_props: Props) {
                 >
                   <Ionicons name="business-outline" size={16} color="rgba(255,255,255,0.8)" />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.dropdownListItemText, selectedBuildingId === item.id && styles.dropdownListItemTextActive]}>{item.name}</Text>
+                    <Text style={[styles.dropdownListItemText, selectedBuildingId === item.id && styles.dropdownListItemTextActive]}>{propertyWithType(item.name, item.building_type)}</Text>
                     <Text style={styles.dropdownListItemSub}>
-                      {getPropBadge(item.building_type)} · {item.total_units} rooms / flats · {item.vacant_units} vacant
+                      {item.total_units} rooms / flats · {item.vacant_units} vacant
                     </Text>
                   </View>
                   {selectedBuildingId === item.id && <Ionicons name="checkmark-circle" size={16} color="#fff" />}
@@ -531,8 +525,8 @@ export default function ReportsScreen(_props: Props) {
             <Text style={styles.modalTitle}>Custom Date Range</Text>
             <Text style={styles.modalHint}>Payments are grouped by month, so the report covers every month between the two dates.</Text>
 
-            <DatePickerField label="From" value={draftFrom} onChange={setDraftFrom} />
-            <DatePickerField label="To" value={draftTo} onChange={setDraftTo} />
+            <DatePickerField label="From" value={draftFrom} onChange={d => { setDraftFrom(d); setRangeError(''); }} />
+            <DatePickerField label="To" value={draftTo} onChange={d => { setDraftTo(d); setRangeError(''); }} />
             {rangeError ? <Text style={styles.errorText}>{rangeError}</Text> : null}
 
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>

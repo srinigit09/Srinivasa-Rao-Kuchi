@@ -265,6 +265,11 @@ alter table public.units add column if not exists monthly_maintenance numeric(10
 alter table public.units add column if not exists resident_type       text default 'tenant';
 -- PG only: owner-chosen names for the beds of a room (index 0 = bed slot 1). Empty = show 1, 2, 3…
 alter table public.units add column if not exists bed_labels          text[];
+-- How the room / flat is let: Unfurnished, Semi-Furnished or Fully-Furnished (existing rooms count as Unfurnished)
+alter table public.units add column if not exists furnishing          text not null default 'Unfurnished';
+alter table public.units drop constraint if exists units_furnishing_check;
+alter table public.units add constraint units_furnishing_check
+  check (furnishing in ('Unfurnished', 'Semi-Furnished', 'Fully-Furnished'));
 
 -- ── Row Level Security ────────────────────────────────────
 alter table public.units enable row level security;
@@ -672,7 +677,8 @@ select
   u.owner_id,
   b.name         as building_name,
   b.building_type,
-  b.id           as building_id
+  b.id           as building_id,
+  u.furnishing   as furnishing
 from public.units u
 join public.buildings b on b.id = u.building_id
 where u.is_vacant = true;

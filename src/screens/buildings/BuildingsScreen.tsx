@@ -9,8 +9,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS, PROPERTY_TYPES } from '../../constants';
-import { Building, BuildingType } from '../../types';
+import { COLORS, propertyWithType } from '../../constants';
+import { Building } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
@@ -22,15 +22,6 @@ import { useMultiSelect } from '../../hooks/useMultiSelect';
 import { deleteBuildings } from '../../lib/bulkDelete';
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
-
-const getPropertyMeta = (type: BuildingType) => {
-  return PROPERTY_TYPES.find(p => p.id === type) ?? {
-    id: type,
-    label: type,
-    icon: 'business',
-    badge: '🏢 Property',
-  };
-};
 
 export default function BuildingsScreen({ navigation }: Props) {
   const { user, ownerId } = useAuth();
@@ -170,7 +161,6 @@ export default function BuildingsScreen({ navigation }: Props) {
           </View>
         }
         renderItem={({ item }) => {
-          const meta = getPropertyMeta(item.building_type);
           const isSelected = multi.selected.has(item.id);
           return (
             <TouchableOpacity
@@ -179,9 +169,8 @@ export default function BuildingsScreen({ navigation }: Props) {
             >
               <View style={styles.cardHeader}>
                 <View style={styles.cardLeft}>
-                  {/* Name on its own full-width line, badge underneath, so the name is never squeezed out */}
-                  <Text style={styles.cardName}>{item.name}</Text>
-                  <View style={styles.badgeRow}><Tag label={meta.badge} color={COLORS.primary} /></View>
+                  {/* Name and type together on one full-width line */}
+                  <Text style={styles.cardName}>{propertyWithType(item.name, item.building_type)}</Text>
                   {item.society_name ? (
                     <Text style={styles.societyName}>🏛️ {item.society_name}</Text>
                   ) : null}
@@ -264,7 +253,6 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between' },
   checkWrap: { marginLeft: 6, paddingTop: 8, paddingHorizontal: 4 },
   cardLeft: { flex: 1, marginRight: 8 },
-  badgeRow: { flexDirection: 'row', marginBottom: 6 },
   cardName: { fontSize: 16, fontWeight: '700', color: COLORS.text, marginBottom: 4 },
   societyName: { fontSize: 13, fontWeight: '500', color: COLORS.secondary, marginBottom: 4 },
   cardAddress: { fontSize: 12, color: COLORS.muted, marginBottom: 8 },

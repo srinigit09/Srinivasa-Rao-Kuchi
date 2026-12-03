@@ -11,6 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES, propertyWithType } from '../../constants';
+import { checkIdNumber, openWhatsApp } from '../../utils';
 import { formatCurrency, bedLabel, showAlert } from '../../utils';
 import { BuildingType, ResidentType, StayType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -28,6 +29,7 @@ interface VacantUnit {
   id: string;
   unit_number: string;
   unit_type: string;
+  furnishing: string;
   rent_per_bed: number;
   total_beds: number;
   bed_labels: (string | null)[];   // PG: owner-chosen bed names (index 0 = bed slot 1)
@@ -51,6 +53,9 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   const preselectedBuildingId = route.params?.preselectedBuildingId ?? '';
   const preselectedUnitId = route.params?.preselectedUnitId ?? '';
   const savedKey = route.params?.saved ?? 0;
+  const addedNote = route.params?.addedNote ?? '';
+  const noticePhone = route.params?.noticePhone ?? '';
+  const noticeMessage = route.params?.noticeMessage ?? '';
 
   // Reopening the page starts from the rooms it showed last time, so the body is never blank while it refreshes
   const startBuildingId = preselectedBuildingId || sharedBuildings[0]?.id || '';
@@ -84,6 +89,9 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   const [idType, setIdType] = useState('');
   const [idNumber, setIdNumber] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Shown after a resident is saved, so the owner can carry on adding the next one
+  const [savedNote, setSavedNote] = useState<{ text: string; phone: string; message: string } | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
   const unitInputRef = useRef<TextInput>(null);
   // currentBuildingRef holds the building the user has chosen on THIS screen
@@ -129,7 +137,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     // Fetch all units with building info
     const { data: unitData } = await supabase
       .from('units')
-      .select('id, unit_number, unit_type, is_vacant, rent_per_bed, total_beds, bed_labels, buildings(id, name, building_type)')
+      .select('id, unit_number, unit_type, furnishing, is_vacant, rent_per_bed, total_beds, bed_labels, buildings(id, name, building_type)')
       .eq('owner_id', ownerId)
       .order('unit_number');
 
@@ -171,6 +179,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         id: u.id,
         unit_number: u.unit_number,
         unit_type: u.unit_type,
+        furnishing: u.furnishing ?? 'Unfurnished',
         rent_per_bed: u.rent_per_bed,
         total_beds: u.total_beds,
         bed_labels: u.bed_labels ?? [],
@@ -221,6 +230,12 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       setSelected(null);
       resetDetails();
     }
+    if (justSaved && addedNote) {
+      setSavedNote({ text: addedNote, phone: noticePhone, message: noticeMessage });
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    } else if (!returningFromRentPage) {
+      setSavedNote(null);
+    }
     setQuery('');
     setDropdownOpen(false);
 
@@ -236,7 +251,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     } else {
       load(justSaved, currentBuildingRef.current || undefined);
     }
-  }, [load, preselectedBuildingId, preselectedUnitId, savedKey]));
+  }, [load, preselectedBuildingId, preselectedUnitId, savedKey, addedNote, noticePhone, noticeMessage]));
 
   const closeUnitDropdown = () => {
     setDropdownOpen(false);
@@ -269,7 +284,8 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     ? units.filter(u =>
         u.unit_number.toLowerCase().includes(q) ||
         u.building_name.toLowerCase().includes(q) ||
-        u.unit_type.toLowerCase().includes(q))
+        u.unit_type.toLowerCase().includes(q) ||
+        u.furnishing.toLowerCase().includes(q))
     : units;
 
   const selectUnit = (unit: VacantUnit) => {
@@ -328,23 +344,40 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
     setUnits(allUnits.filter(u => u.building_id === id));
   };
 
-  const validate = () => {
+  const getErrors = () => {
     const e: Record<string, string> = {};
     if (!fullName.trim()) e.fullName = 'Resident full name is required';
     if (!phone.trim() || phone.replace(/\D/g, '').length < 10) e.phone = 'Enter a valid 10-digit mobile number';
     if (selected?.building_type === 'pg' && !bedNumber) e.bed = 'Please select a bed';
+    // ID proof can be left out; a number that is typed needs a proof type and must look right for it
+    if (idNumber.trim() && !idType) {
+      e.idNumber = 'Select the ID proof type';
+    } else if (idType && idNumber.trim()) {
+      const r = checkIdNumber(idType, idNumber);
+      if ('error' in r) e.idNumber = r.error;
+    }
+    return e;
+  };
+  const validate = () => {
+    const e = getErrors();
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+  // Once errors are showing, keep them in step with what is typed: a fixed field loses its error at once
+  useEffect(() => {
+    if (Object.keys(errors).length) setErrors(getErrors());
+  }, [fullName, phone, bedNumber, idType, idNumber, selected]);
 
   const proceed = () => {
     if (!selected || !validate()) return;
+    const checkedId = idType && idNumber.trim() ? checkIdNumber(idType, idNumber) : null;
+    const savedIdNumber = checkedId && 'value' in checkedId ? checkedId.value : '';
     keepDetailsRef.current = true;
     navigation.navigate('AddTenantStep3', {
       buildingId: selected.building_id,
       unitId: selected.id,
       buildingType: selected.building_type,
-      tenantData: { residentType, stayType, fullName: fullName.trim(), phone, email, idType, idNumber, bedNumber },
+      tenantData: { residentType, stayType, fullName: fullName.trim(), phone, email, idType: savedIdNumber ? idType : '', idNumber: savedIdNumber, bedNumber },
     });
   };
 
@@ -410,6 +443,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       </View>
 
       <ScrollView
+        ref={scrollRef}
         // While the unit dropdown is open the content sits above the screen backdrop (which then only
         // covers the header); the body has its own backdrop below.
         style={dropdownOpen ? { zIndex: DROPDOWN_Z } : undefined}
@@ -418,6 +452,24 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
       >
         <View style={styles.body}>
+          {savedNote && (
+            <View style={styles.savedBox}>
+              <Ionicons name="checkmark-circle" size={20} color={COLORS.success} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.savedText}>{savedNote.text}</Text>
+                <Text style={styles.savedSub}>You can add the next resident below.</Text>
+                {savedNote.phone && savedNote.message ? (
+                  <TouchableOpacity onPress={() => openWhatsApp(savedNote.phone, savedNote.message)} hitSlop={8} style={styles.savedLink}>
+                    <Ionicons name="logo-whatsapp" size={15} color={COLORS.primary} />
+                    <Text style={styles.savedLinkText}>Send payment notice on WhatsApp</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <TouchableOpacity onPress={() => setSavedNote(null)} hitSlop={10}>
+                <Ionicons name="close" size={18} color={COLORS.muted} />
+              </TouchableOpacity>
+            </View>
+          )}
           {dropdownOpen && <DropdownBackdrop visible onPress={closeUnitDropdown} />}
           <View style={[styles.labelRow, { zIndex: DROPDOWN_Z }]}>
             <Text style={styles.sectionLabel}>Select Vacant Room / Flat</Text>
@@ -437,7 +489,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                 // A unit is chosen: show its details right here instead of in a separate card below
                 <TouchableOpacity style={styles.unitChosen} onPress={openUnitDropdown} activeOpacity={0.7}>
                   <Text style={styles.unitChosenTitle} numberOfLines={1}>
-                    {selected.unit_number} — {selected.unit_type}
+                    {selected.unit_number} — {selected.unit_type} · {selected.furnishing}
                   </Text>
                   <Text style={styles.unitDropdownItemSub} numberOfLines={1}>
                     {propertyWithType(selected.building_name, selected.building_type)} · {formatCurrency(selected.rent_per_bed)}
@@ -499,7 +551,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                         />
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.unitDropdownItemText, isSelected && { color: COLORS.primary, fontWeight: '700' }]}>
-                            {item.unit_number} — {item.unit_type}
+                            {item.unit_number} — {item.unit_type} · {item.furnishing}
                           </Text>
                           <Text style={styles.unitDropdownItemSub}>
                             {propertyWithType(item.building_name, item.building_type)} · {formatCurrency(item.rent_per_bed)}
@@ -655,23 +707,27 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
                 value={email}
                 onChangeText={setEmail}
               />
+              <FormField
+                compact
+                label={idType ? `${idType} Number` : 'ID Proof Number'}
+                placeholder={idType === 'Aadhaar' ? '12-digit Aadhaar number' : idType === 'PAN' ? 'e.g. ABCDE1234F' : idType ? 'ID number' : 'Select ID proof type first'}
+                editable={!!idType}
+                style={!idType ? { backgroundColor: COLORS.border, opacity: 0.6 } : undefined}
+                keyboardType={idType === 'Aadhaar' ? 'number-pad' : 'default'}
+                maxLength={idType === 'Aadhaar' ? 14 : 20}
+                value={idNumber}
+                onChangeText={setIdNumber}
+                autoCapitalize="characters"
+                error={errors.idNumber}
+              />
               <SelectField
                 compact
                 label="ID Proof Type"
                 options={[...ID_TYPES]}
                 value={idType}
-                onChange={setIdType}
+                // tapping the chosen proof again clears it (and its number), so it can be left out
+                onChange={t => { if (t === idType) { setIdType(''); setIdNumber(''); } else setIdType(t); setErrors(e => ({ ...e, idNumber: '' })); }}
               />
-              {idType ? (
-                <FormField
-                  compact
-                  label={`${idType} Number`}
-                  placeholder="ID number"
-                  value={idNumber}
-                  onChangeText={setIdNumber}
-                  autoCapitalize="characters"
-                />
-              ) : null}
             </View>
           )}
 
@@ -798,6 +854,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
     backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 13, marginTop: 4,
   },
+  savedBox: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 10, padding: 12,
+  },
+  savedText: { fontSize: 14, fontWeight: '700', color: '#065F46' },
+  savedSub: { fontSize: 12, color: '#047857', marginTop: 2 },
+  savedLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  savedLinkText: { fontSize: 13, fontWeight: '600', color: COLORS.primary },
   proceedText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 
   empty: { alignItems: 'center', paddingTop: 24, gap: 6 },

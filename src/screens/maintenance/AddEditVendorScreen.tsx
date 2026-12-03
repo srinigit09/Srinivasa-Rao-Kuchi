@@ -46,7 +46,7 @@ export default function AddEditVendorScreen({ navigation, route }: Props) {
     }
   }, [vendorId]);
 
-  const validate = () => {
+  const getErrors = () => {
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = 'Technician or Vendor name is required';
     const cleanPhone = phone.replace(/\D/g, '');
@@ -55,9 +55,17 @@ export default function AddEditVendorScreen({ navigation, route }: Props) {
       const cleanAlt = alternatePhone.replace(/\D/g, '');
       if (cleanAlt.length < 10) e.alternatePhone = 'Enter a valid 10-digit phone number';
     }
+    return e;
+  };
+  const validate = () => {
+    const e = getErrors();
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+  // Once errors are showing, keep them in step with what is typed: a fixed field loses its error at once
+  useEffect(() => {
+    if (Object.keys(errors).length) setErrors(getErrors());
+  }, [name, phone, alternatePhone]);
 
   const save = async () => {
     if (!validate()) return;

@@ -89,7 +89,7 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
             <View style={styles.card}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.unitNum}>{item.unit_number}</Text>
-                <Text style={styles.unitType}>{item.unit_type}</Text>
+                <Text style={styles.unitType}>{item.unit_type}{item.furnishing ? ` · ${item.furnishing}` : ''}</Text>
                 <Text style={styles.building}>{propertyWithType(item.building_name, item.building_type)}</Text>
                 <Text style={styles.rent}>{rentLabel}</Text>
               </View>

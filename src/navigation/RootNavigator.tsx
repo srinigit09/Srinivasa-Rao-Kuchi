@@ -74,7 +74,9 @@ export type AppStackParamList = {
   // buildingId is optional: opened from the Home page the property is picked on the form itself
   AddEditUnit: { buildingId?: string; unitId?: string };
   // preselectedUnitId: open with this unit already chosen; saved: bumped after a resident is saved
-  AddNewTenant: { preselectedBuildingId?: string; preselectedUnitId?: string; saved?: number } | undefined;
+  // saved + addedNote: set when a resident was just saved, so the page stays open for the next one;
+  // noticePhone / noticeMessage: the payment notice the owner can choose to send on WhatsApp
+  AddNewTenant: { preselectedBuildingId?: string; preselectedUnitId?: string; saved?: number; addedNote?: string; noticePhone?: string; noticeMessage?: string } | undefined;
   AddTenantStep3: { buildingId: string; unitId: string; buildingType: BuildingType; tenantData: Record<string, unknown> };
   TenantProfile: { tenantId: string };
   RecordPayment: { tenantId: string; paymentId?: string };

@@ -158,20 +158,20 @@ export default function EditTenantScreen({ navigation, route }: Props) {
             }}
           />
         )}
+        <FormField
+          label={idType ? `${idType} Number` : 'ID Proof Number'}
+          placeholder={idType ? 'ID number' : 'Select ID type first'}
+          editable={!!idType}
+          style={!idType ? { backgroundColor: COLORS.border, opacity: 0.6 } : undefined}
+          value={idNumber}
+          onChangeText={setIdNumber}
+        />
         <SelectField
           label="ID Type (Optional)"
           options={['— None —', ...ID_TYPES]}
           value={idType ? idType : '— None —'}
-          onChange={(val) => setIdType(val === '— None —' ? '' : val)}
+          onChange={(val) => { if (val === '— None —') { setIdType(''); setIdNumber(''); } else setIdType(val); }}
         />
-        {idType ? (
-          <FormField
-            label={`${idType} Number`}
-            placeholder="ID number"
-            value={idNumber}
-            onChangeText={setIdNumber}
-          />
-        ) : null}
 
         <Text style={[styles.sectionTitle, { marginTop: 16 }]}>Financial Details</Text>
 

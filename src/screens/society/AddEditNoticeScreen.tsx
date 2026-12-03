@@ -45,14 +45,22 @@ export default function AddEditNoticeScreen({ navigation, route }: Props) {
     });
   }, [user]);
 
-  const validate = () => {
+  const getErrors = () => {
     const e: Record<string, string> = {};
     if (!buildingId) e.buildingId = 'Please select a property or society';
     if (!title.trim()) e.title = 'Notice title is required';
     if (!content.trim()) e.content = 'Notice announcement content is required';
+    return e;
+  };
+  const validate = () => {
+    const e = getErrors();
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+  // Once errors are showing, keep them in step with what is typed: a fixed field loses its error at once
+  useEffect(() => {
+    if (Object.keys(errors).length) setErrors(getErrors());
+  }, [buildingId, title, content]);
 
   const save = async () => {
     if (!validate()) return;

@@ -8,7 +8,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { COLORS, PROPERTY_TYPES } from '../../constants';
+import { COLORS, propertyWithType } from '../../constants';
 import { Unit } from '../../types';
 import { formatCurrency, showAlert, bedLabel } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -56,7 +56,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
       supabase.from('maintenance_requests').select('id', { count: 'exact', head: true }).eq('building_id', buildingId).neq('status', 'Resolved'),
       supabase.from('society_notices').select('id', { count: 'exact', head: true }).eq('building_id', buildingId),
     ]);
-    if (b) { setBuilding(b); navigation.setOptions({ title: b.name }); }
+    if (b) { setBuilding(b); navigation.setOptions({ title: propertyWithType(b.name, b.building_type) }); }
     if (u) setUnits(u as any);
     setRequestsCount(rCount ?? 0);
     setNoticesCount(nCount ?? 0);
@@ -111,7 +111,6 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
 
   const buildingType = building?.building_type ?? 'pg';
   const isPG = buildingType === 'pg';
-  const propMeta = PROPERTY_TYPES.find(p => p.id === buildingType) ?? { badge: '🏢 Property' };
   const totalBeds = units.reduce((s, u) => s + (u.total_beds ?? 0), 0);
   const occupiedBeds = units.reduce((s, u) => {
     const active = u.tenants?.filter(t => t.is_active).length ?? 0;
@@ -130,19 +129,16 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
           <View>
             {building && (
               <View style={styles.buildingCard}>
-                <View style={styles.buildingCardRow}>
-                  <View style={styles.badgeWrap}>
-                    <Text style={styles.badgeText}>{propMeta.badge}</Text>
-                  </View>
-                  {canManageProperty && (
+                {canManageProperty && (
+                  <View style={styles.buildingCardRow}>
                     <TouchableOpacity
                       style={styles.editBuildingBtn}
                       onPress={() => navigation.navigate('AddEditBuilding', { buildingId })}
                     >
                       <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
                     </TouchableOpacity>
-                  )}
-                </View>
+                  </View>
+                )}
 
                 {building.society_name ? (
                   <Text style={styles.societyHeader}>🏛️ {building.society_name}</Text>
@@ -326,9 +322,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white, borderRadius: 12, padding: 16, marginBottom: 8,
     shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
   },
-  buildingCardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  badgeWrap: { backgroundColor: COLORS.primaryLight, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  badgeText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  buildingCardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   societyHeader: { fontSize: 13, fontWeight: '600', color: COLORS.secondary, marginTop: 6 },
   editBuildingBtn: {
     width: 30, height: 30, borderRadius: 8, backgroundColor: COLORS.primaryLight,

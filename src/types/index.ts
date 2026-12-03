@@ -110,6 +110,7 @@ export interface Unit {
   floor_number?: string | null;
   total_beds: number;
   bed_labels?: (string | null)[] | null;   // PG: owner-chosen bed names, index 0 = bed slot 1
+  furnishing?: string;                     // Unfurnished / Semi-Furnished / Fully-Furnished
   rent_per_bed: number;
   monthly_maintenance?: number | null;
   is_vacant: boolean;
@@ -260,4 +261,5 @@ export interface VacantUnit {
   building_type: BuildingType;
   building_id: string;
   owner_id: string;
+  furnishing?: string;
 }
