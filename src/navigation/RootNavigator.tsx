@@ -51,18 +51,13 @@ import AddEditVendorScreen from '../screens/maintenance/AddEditVendorScreen';
 import SocietyNoticesScreen from '../screens/society/SocietyNoticesScreen';
 import AddEditNoticeScreen from '../screens/society/AddEditNoticeScreen';
 
-export type RootStackParamList = {
-  Auth: undefined;
-  Main: undefined;
-};
-
 export type AuthStackParamList = {
   Login: undefined;
   OTP: { email?: string; phone?: string };
   VerifyPhone: undefined;
 };
 
-export type MainTabParamList = {
+type MainTabParamList = {
   Dashboard: undefined;
   Buildings: undefined;
   MaintenanceTab: undefined;
@@ -118,6 +113,9 @@ const MainTabs = () => {
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
+        // Build every tab up front, so tapping Properties / Services / Reports / Settings shows the page
+        // straight away instead of building it on the first tap.
+        lazy: false,
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.muted,
         tabBarStyle: { paddingBottom: 4 },

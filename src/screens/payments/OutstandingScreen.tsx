@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -29,11 +30,10 @@ export default function OutstandingScreen({ navigation, route }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('thisMonth');
   const [thisMonthPayments, setThisMonthPayments] = useState<OutstandingRow[]>([]);
   const [allTimePayments, setAllTimePayments] = useState<OutstandingRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     if (!user) return;
     const now = new Date();
     const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -87,7 +87,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
   const payments = activeTab === 'thisMonth' ? thisMonthPayments : allTimePayments;
   const totalOutstanding = payments.reduce((s, p) => s + (p.outstanding ?? 0), 0);
 
-  const bannerSubtitle = buildingName
+  const bannerSubtitle = loading ? '' : buildingName
     ? `${buildingName}  ·  ${formatCurrency(totalOutstanding)} unpaid · ${payments.length} record${payments.length !== 1 ? 's' : ''}`
     : `${formatCurrency(totalOutstanding)} unpaid · ${payments.length} record${payments.length !== 1 ? 's' : ''}`;
 
@@ -147,7 +147,7 @@ export default function OutstandingScreen({ navigation, route }: Props) {
         keyExtractor={p => p.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
         contentContainerStyle={styles.list}
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Ionicons name="checkmark-circle-outline" size={48} color={COLORS.success} />
             <Text style={styles.emptyTitle}>All clear!</Text>

@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -23,9 +24,8 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async () => {
     if (!user) return;
-    if (!silent) setLoading(true);
 
     let query = supabase
       .from('v_vacant_units')
@@ -48,11 +48,11 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
   }, [user, buildingId]);
 
   useFocusEffect(useCallback(() => {
-    if (units.length > 0) { load(true); } else { load(); }
-  }, [load, units.length]));
-  const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+    load();
+  }, [load]));
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const bannerSubtitle = buildingName
+  const bannerSubtitle = loading ? '' : buildingName
     ? `${buildingName}  ·  ${units.length} room${units.length !== 1 ? "s" : ""} / flat${units.length !== 1 ? "s" : ""} available`
     : `${units.length} room${units.length !== 1 ? "s" : ""} / flat${units.length !== 1 ? "s" : ""} available`;
 
@@ -68,7 +68,7 @@ export default function VacantUnitsScreen({ navigation, route }: Props) {
         keyExtractor={u => u.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         contentContainerStyle={styles.list}
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>{totalUnitsCount === 0 ? '🏢' : '🎉'}</Text>
             <Text style={styles.emptyTitle}>

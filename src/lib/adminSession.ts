@@ -1,7 +1,7 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
-export type AdminCheck = { ok: true; admin: boolean } | { ok: false; error: string };
+type AdminCheck = { ok: true; admin: boolean } | { ok: false; error: string };
 
 // Call with a signed-in session right after an email OTP login. Safe for every user:
 // non-admins get { ok: true, admin: false }. For the admin email the server makes this the one

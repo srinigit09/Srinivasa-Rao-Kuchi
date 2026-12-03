@@ -8,6 +8,7 @@ import { RouteProp } from '@react-navigation/native';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import SelectField from '../../components/common/SelectField';
@@ -21,13 +22,17 @@ type Props = {
 };
 
 export default function AddEditUnitScreen({ navigation, route }: Props) {
-  const { user, ownerId } = useAuth();
+  const { ownerId } = useAuth();
+  const { buildings: sharedBuildings, setBuildings: setSharedBuildings } = useSelectedBuilding();
   const { unitId } = route.params;
   // The property can be picked here (opened from the Home page); an existing room keeps its property
   const [buildingId, setBuildingId] = useState(route.params.buildingId ?? '');
-  const [buildings, setBuildings] = useState<{ id: string; name: string; building_type: BuildingType }[]>([]);
+  const [buildings, setBuildings] = useState<{ id: string; name: string; building_type: BuildingType }[]>(sharedBuildings);
   const [propertyOpen, setPropertyOpen] = useState(false);
-  const [buildingType, setBuildingType] = useState<BuildingType>('pg');
+  // Start from the property list loaded at app start-up, so the dropdown and the room fields are right on the first frame
+  const [buildingType, setBuildingType] = useState<BuildingType>(
+    sharedBuildings.find(b => b.id === (route.params.buildingId ?? ''))?.building_type ?? 'pg',
+  );
   const [unitNumber, setUnitNumber] = useState('');
   const [unitType, setUnitType] = useState('');
   const [floorNumber, setFloorNumber] = useState('');
@@ -39,7 +44,11 @@ export default function AddEditUnitScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     supabase.from('buildings').select('id, name, building_type').eq('owner_id', ownerId).order('name')
-      .then(({ data }) => setBuildings((data ?? []) as any));
+      .then(({ data }) => {
+        const list = (data ?? []) as any[];
+        setBuildings(list as any);
+        setSharedBuildings(list as any);
+      });
   }, [ownerId]);
 
   useEffect(() => {

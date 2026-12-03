@@ -1,4 +1,5 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -44,6 +45,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
   const [selectedStatus, setSelectedStatus] = useState<MaintenanceStatus | 'All'>('All');
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
 
@@ -68,8 +70,12 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
       tenant_name: r.tenants?.full_name ?? r.reported_by ?? 'Owner/Resident',
     }));
     setRequests(enriched);
+    setLoading(false);
   }, [user, filterBuildingId]);
 
+  // Fetch once as soon as the tab is built (while another tab is showing), so the counts are already
+  // there the first time this tab is opened. Each later visit still refreshes quietly.
+  useEffect(() => { load(); }, [load]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   useCloseOnBlur(() => { multi.clear(); setSelectedStatus('All'); });
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
@@ -123,7 +129,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
     <View style={styles.container}>
       <BlueBannerHeader
         title={buildingName ? `${buildingName} - Services` : 'Services & Maintenance'}
-        subtitle={`${openCount} active request${openCount !== 1 ? 's' : ''}  ·  ${requests.length} total`}
+        subtitle={loading ? '' : `${openCount} active request${openCount !== 1 ? 's' : ''}  ·  ${requests.length} total`}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -191,7 +197,7 @@ export default function MaintenanceScreen({ navigation, route }: Props) {
             onClear={multi.clear}
           /> : null
         }
-        ListEmptyComponent={
+        ListEmptyComponent={loading ? <LoadingState /> :
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🛠️</Text>
             <Text style={styles.emptyTitle}>No service requests</Text>

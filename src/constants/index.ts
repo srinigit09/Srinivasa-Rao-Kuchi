@@ -167,11 +167,6 @@ export const STATUS_BG: Record<string, string> = {
   Cancelled: '#F3F4F6',
 };
 
-export const MONTHS = [
-  'January','February','March','April','May','June',
-  'July','August','September','October','November','December',
-];
-
 // Where team members install the app from (Play Store / App Store / web link). Sent in the team invite message.
 export const APP_DOWNLOAD_URL = process.env.EXPO_PUBLIC_APP_DOWNLOAD_URL ?? '';
 

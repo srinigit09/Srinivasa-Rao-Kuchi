@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
+import { getScreenCache, setScreenCache } from '../../lib/screenCache';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -33,8 +35,12 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
   const filterBuildingId = (route.params as any)?.buildingId;
   const buildingName = (route.params as any)?.buildingName;
 
-  const [notices, setNotices] = useState<SocietyNotice[]>([]);
+  // Reopening the page starts from what it showed last time, so the list is never blank while it refreshes
+  const cacheKey = `notices:${ownerId}:${filterBuildingId ?? ''}`;
+  const cached = getScreenCache<SocietyNotice[]>(cacheKey);
+  const [notices, setNotices] = useState<SocietyNotice[]>(cached ?? []);
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(!cached);
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
 
@@ -57,6 +63,8 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
       building_type: n.buildings?.building_type,
     }));
     setNotices(enriched);
+    setScreenCache(cacheKey, enriched);
+    setLoading(false);
   }, [user, filterBuildingId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -112,7 +120,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
     <View style={styles.container}>
       <BlueBannerHeader
         title={buildingName ? `${buildingName} Notices` : 'Society Notices & Circulars'}
-        subtitle={`${notices.length} active announcement${notices.length !== 1 ? 's' : ''}`}
+        subtitle={loading ? '' : `${notices.length} active announcement${notices.length !== 1 ? 's' : ''}`}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -139,7 +147,7 @@ export default function SocietyNoticesScreen({ navigation, route }: Props) {
             />}
           </View>
         }
-        ListEmptyComponent={
+        ListEmptyComponent={loading ? <LoadingState /> :
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>📢</Text>
             <Text style={styles.emptyTitle}>No notices published</Text>

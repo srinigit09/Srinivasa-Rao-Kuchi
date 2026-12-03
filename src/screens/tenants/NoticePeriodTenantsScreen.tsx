@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, TextInput,
 } from 'react-native';
@@ -36,12 +37,12 @@ interface BuildingSummary {
   building_type?: string;
 }
 
-export default function NoticePeriodTenantsScreen({ navigation, route }: Props) {
+export default function NoticePeriodTenantsScreen({ navigation }: Props) {
   const { user, ownerId } = useAuth();
-  const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
+  const { selectedBuildingId: contextBuildingId, buildings: sharedBuildings } = useSelectedBuilding();
 
-  const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId ?? '');
+  const [buildings, setBuildings] = useState<BuildingSummary[]>(sharedBuildings as BuildingSummary[]);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId || sharedBuildings[0]?.id || '');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const [tenants, setTenants] = useState<NoticeRow[]>([]);
@@ -50,9 +51,8 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async () => {
     if (!user) return;
-    if (!silent) setLoading(true);
 
     const { data: bldData } = await supabase
       .from('buildings')
@@ -108,7 +108,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
     load();
   }, [load]));
   useCloseOnBlur(() => setDropdownOpen(false));
-  const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const handleSearch = (q: string) => {
     setSearch(q);
@@ -127,7 +127,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
       <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
         title="Notice Period"
-        subtitle={`${tenants.length} tenant${tenants.length !== 1 ? 's' : ''} under notice`}
+        subtitle={loading ? '' : `${tenants.length} tenant${tenants.length !== 1 ? "s" : ""} under notice`}
         onBack={() => navigation.goBack()}
       />
 
@@ -144,7 +144,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
               <TouchableOpacity
                 key={b.id}
                 style={[styles.dropdownListItem, selectedBuildingId === b.id && styles.dropdownListItemActive]}
-                onPress={() => { setSelectedBuildingId(b.id); setDropdownOpen(false); }}
+                onPress={() => { if (b.id !== selectedBuildingId) setLoading(true); setSelectedBuildingId(b.id); setDropdownOpen(false); }}
               >
                 <Ionicons name="business-outline" size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
                 <PropertyLabel
@@ -171,7 +171,7 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
             {search.length > 0 && <TouchableOpacity onPress={() => { setSearch(''); setFiltered(tenants); }}><Ionicons name="close-circle" size={16} color={COLORS.muted} /></TouchableOpacity>}
           </View>
         }
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Ionicons name="time-outline" size={48} color={COLORS.border} />
             <Text style={styles.emptyTitle}>No notice period tenants</Text>
@@ -202,7 +202,6 @@ export default function NoticePeriodTenantsScreen({ navigation, route }: Props) 
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  dropdownBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border, paddingHorizontal: 16, paddingVertical: 12 },
   dropdownLabel: { flex: 1, fontSize: 15, fontWeight: '700', color: COLORS.text },
   list: { padding: 16, gap: 10, paddingBottom: 32 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.white, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },

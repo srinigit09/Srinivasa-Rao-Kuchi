@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
+import { getScreenCache, setScreenCache } from '../../lib/screenCache';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, TextInput,
 } from 'react-native';
@@ -10,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS, propertyWithType } from '../../constants';
 import { BuildingType } from '../../types';
-import { formatDate, formatMoveIn, formatUnitBed } from '../../utils';
+import { formatMoveIn, formatUnitBed } from '../../utils';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
@@ -35,23 +37,25 @@ interface BuildingSummary {
   building_type: BuildingType;
 }
 
-export default function OccupiedTenantsScreen({ navigation, route }: Props) {
+export default function OccupiedTenantsScreen({ navigation }: Props) {
   const { user, ownerId } = useAuth();
-  const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
+  const { selectedBuildingId: contextBuildingId, buildings: sharedBuildings } = useSelectedBuilding();
 
-  const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId ?? '');
+  // Reopening the page starts from what it showed last time, so the list is never blank while it refreshes
+  const startBuildingId = contextBuildingId || sharedBuildings[0]?.id || '';
+  const cached = getScreenCache<{ rows: OccupiedRow[] }>(`occupied:${ownerId}:${startBuildingId}`);
+  const [buildings, setBuildings] = useState<BuildingSummary[]>(sharedBuildings as BuildingSummary[]);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId || sharedBuildings[0]?.id || '');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  const [tenants, setTenants] = useState<OccupiedRow[]>([]);
-  const [filtered, setFiltered] = useState<OccupiedRow[]>([]);
+  const [tenants, setTenants] = useState<OccupiedRow[]>(cached?.rows ?? []);
+  const [filtered, setFiltered] = useState<OccupiedRow[]>(cached?.rows ?? []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async () => {
     if (!user) return;
-    if (!silent) setLoading(true);
 
     // Load buildings for dropdown
     const { data: bldData } = await supabase
@@ -93,6 +97,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
     if (effectiveBuildingId) rows = rows.filter((r: OccupiedRow) => r.building_id === effectiveBuildingId);
     setTenants(rows);
     setFiltered(rows);
+    setScreenCache(`occupied:${ownerId}:${effectiveBuildingId}`, { rows });
     setSearch('');
     setLoading(false);
   }, [user, selectedBuildingId]);
@@ -108,7 +113,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
     load();
   }, [load]));
   useCloseOnBlur(() => setDropdownOpen(false));
-  const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const handleSearch = (q: string) => {
     setSearch(q);
@@ -124,7 +129,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
   const selectedBuilding = buildings.find(b => b.id === selectedBuildingId);
   const dropdownLabel = selectedBuilding?.name ?? 'Select Property';
 
-  const bannerSubtitle = selectedBuilding
+  const bannerSubtitle = loading ? '' : selectedBuilding
     ? `${selectedBuilding.name}  ·  ${tenants.length} active tenant${tenants.length !== 1 ? 's' : ''}`
     : `${tenants.length} active tenant${tenants.length !== 1 ? 's' : ''}`;
 
@@ -150,7 +155,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
               <TouchableOpacity
                 key={b.id}
                 style={[styles.dropdownListItem, selectedBuildingId === b.id && styles.dropdownListItemActive]}
-                onPress={() => { setSelectedBuildingId(b.id); setDropdownOpen(false); }}
+                onPress={() => { if (b.id !== selectedBuildingId) setLoading(true); setSelectedBuildingId(b.id); setDropdownOpen(false); }}
               >
                 <Ionicons name={b.building_type === 'pg' ? 'bed-outline' : 'business-outline'} size={16} color={selectedBuildingId === b.id ? COLORS.primary : COLORS.muted} />
                 <PropertyLabel
@@ -187,7 +192,7 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
             )}
           </View>
         }
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Ionicons name="people-outline" size={48} color={COLORS.border} />
             <Text style={styles.emptyTitle}>No active tenants</Text>
@@ -222,11 +227,6 @@ export default function OccupiedTenantsScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
 
-  dropdownBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border,
-    paddingHorizontal: 16, paddingVertical: 12,
-  },
   dropdownLabel: { flex: 1, fontSize: 15, fontWeight: '700', color: COLORS.text },
 
   list: { padding: 16, gap: 10, paddingBottom: 32 },

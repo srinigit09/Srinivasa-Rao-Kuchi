@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, Linking,
 } from 'react-native';
@@ -9,7 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../constants';
-import { ServiceVendor, MaintenanceCategory } from '../../types';
+import { ServiceVendor } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import { useWriteGuard } from '../../components/common/SubscribeGuard';
@@ -32,6 +33,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
 
   const [vendors, setVendors] = useState<ServiceVendor[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
 
@@ -43,6 +45,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
       .eq('owner_id', ownerId)
       .order('name');
     setVendors(data ?? []);
+    setLoading(false);
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -96,7 +99,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
     <View style={styles.container}>
       <BlueBannerHeader
         title="Vendors & Service Directory"
-        subtitle={`${vendors.length} saved contact${vendors.length !== 1 ? 's' : ''}`}
+        subtitle={loading ? '' : `${vendors.length} saved contact${vendors.length !== 1 ? 's' : ''}`}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -123,7 +126,7 @@ export default function VendorsDirectoryScreen({ navigation }: Props) {
             />}
           </View>
         }
-        ListEmptyComponent={
+        ListEmptyComponent={loading ? <LoadingState /> :
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>📇</Text>
             <Text style={styles.emptyTitle}>No service contacts yet</Text>

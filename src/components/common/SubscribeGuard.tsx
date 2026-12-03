@@ -11,7 +11,7 @@ import type { AppStackParamList } from '../../navigation/RootNavigator';
 
 type Nav = NativeStackNavigationProp<AppStackParamList>;
 
-export const SUBSCRIBE_TEXT = 'Please Subscribe to Continue the Services';
+const SUBSCRIBE_TEXT = 'Please Subscribe to Continue the Services';
 
 /** Wraps an action that adds / edits / deletes data. Once validity has ended it explains why and offers to subscribe. */
 export function useWriteGuard() {

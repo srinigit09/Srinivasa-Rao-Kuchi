@@ -48,7 +48,7 @@ export function DeleteButton({ count, onPress, busy }: { count: number; onPress:
   );
 }
 
-export interface BarAction {
+interface BarAction {
   key: string;
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;

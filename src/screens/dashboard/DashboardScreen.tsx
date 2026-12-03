@@ -14,15 +14,15 @@ import { useSubscription } from '../../hooks/useSubscription';
 import { usePermissions } from '../../hooks/usePermissions';
 import { shouldShowExpiryReminder } from '../../lib/expiryReminder';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
-import { formatCurrency, formatMonth, isOverdue, showAlert } from '../../utils';
+import { formatCurrency, showAlert } from '../../utils';
 import Card from '../../components/common/Card';
-import StatusBadge from '../../components/common/StatusBadge';
 import SubscriptionBanner from '../../components/common/SubscriptionBanner';
 import { SubscribeLink } from '../../components/common/SubscribeGuard';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { BuildingType } from '../../types';
 import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow } from '../../components/common/DropdownHelpers';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
+import { readHomeCache, readHomeCacheSync, writeHomeCache } from '../../lib/dashboardCache';
 
 
 type Props = { navigation: NativeStackNavigationProp<AppStackParamList> };
@@ -57,15 +57,29 @@ interface DashboardData {
 }
 
 
+type MonthTotals = Record<string, { collected: number; pending: number }>;
+
+// What is remembered between visits: counts and ids only, never names or phone numbers.
+interface HomeCache {
+  data: DashboardData;
+  totals: MonthTotals;
+  selectedBuildingId: string;
+}
+
 export default function DashboardScreen({ navigation }: Props) {
   const { user, profile, settings, signOut, ownerId } = useAuth();
   const { isReadOnly, showSubscribe, isWarning, daysLeft } = useSubscription();
   const { canViewRevenue, canAddResidents, canRecordPayments, canManageProperty } = usePermissions();
   // "Verify your mobile number" link: while the admin switch is on and this user has no verified number.
   const showVerifyPhone = settings.requirePhone && profile?.role !== 'admin' && !profile?.phone_number;
-  const { selectedBuildingId, setSelectedBuildingId } = useSelectedBuilding();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { selectedBuildingId, setSelectedBuildingId, buildings: sharedBuildings, setBuildings: setSharedBuildings } = useSelectedBuilding();
+  // Start from the figures remembered from the last visit, so the cards show numbers on the first frame
+  const cachedStart = readHomeCacheSync<HomeCache>(ownerId);
+  const [data, setData] = useState<DashboardData | null>(cachedStart?.data ?? null);
+  const [monthTotals, setMonthTotals] = useState<MonthTotals | null>(cachedStart?.totals ?? null);
+  const [loading, setLoading] = useState(!cachedStart);
+  // The payment amounts come from a heavier query, so they load after the cards under the banner
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const insets = useSafeAreaInsets();
@@ -73,11 +87,38 @@ export default function DashboardScreen({ navigation }: Props) {
   // Ref so load() can read the latest selectedBuildingId without it being a dep
   const selectedBuildingIdRef = React.useRef(selectedBuildingId);
   React.useEffect(() => { selectedBuildingIdRef.current = selectedBuildingId; }, [selectedBuildingId]);
+  // The skeleton is only for the very first load. Coming back to this page refreshes quietly in the
+  // background, so the counts never blink back to a placeholder.
+  const hasLoadedRef = React.useRef(!!cachedStart);
+
+  // Cold start: the remembered figures come from the device storage (usually already warmed up while
+  // signing in). Live data that arrived first is never overwritten.
+  useEffect(() => {
+    if (!ownerId) return;
+    let cancelled = false;
+    readHomeCache<HomeCache>(ownerId).then(c => {
+      if (!c || cancelled) return;
+      setData(prev => prev ?? c.data);
+      setMonthTotals(prev => prev ?? c.totals);
+      if (!selectedBuildingIdRef.current) setSelectedBuildingId(c.selectedBuildingId || c.data.buildings[0]?.id || '');
+      hasLoadedRef.current = true;
+      setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [ownerId]);
 
   const load = useCallback(async (silent = false) => {
     if (!user) return;
-    if (!silent) setLoading(true);
-    const [bldRes, unitRes, payRes, tenantRes, maintRes, noticeRes] = await Promise.all([
+    if (!silent && !hasLoadedRef.current) setLoading(true);
+
+    // Payments (every payment with its joins) are the slow part. Start them now, but do not wait for
+    // them before showing the cards under the banner.
+    const paymentsPromise = supabase
+      .from('payments')
+      .select('amount_paid, advance_paid, outstanding, status, payment_month, tenant_id, tenants(full_name, is_active, units(unit_number, building_id, buildings(name, id)))')
+      .eq('owner_id', ownerId);
+
+    const [bldRes, unitRes, tenantRes, maintRes, noticeRes] = await Promise.all([
       supabase
         .from('buildings')
         .select('id, name, building_type, society_name, units(id, is_vacant)')
@@ -86,10 +127,6 @@ export default function DashboardScreen({ navigation }: Props) {
       supabase
         .from('units')
         .select('id, is_vacant, building_id, total_beds')
-        .eq('owner_id', ownerId),
-      supabase
-        .from('payments')
-        .select('amount_paid, advance_paid, outstanding, status, payment_month, tenant_id, tenants(full_name, is_active, units(unit_number, building_id, buildings(name, id)))')
         .eq('owner_id', ownerId),
       supabase
         .from('tenants')
@@ -117,11 +154,12 @@ export default function DashboardScreen({ navigation }: Props) {
       vacant_units: b.units?.filter((u: any) => u.is_vacant).length ?? 0,
     }));
 
-    setData({
+    setSharedBuildings(allBuildings.map(b => ({ id: b.id, name: b.name, building_type: b.building_type })));
+    setData(prev => ({
       buildings: allBuildings,
       totalBuildings: allBuildings.length,
       allUnits: (unitRes.data ?? []) as any,
-      allPayments: (payRes.data ?? []) as any,
+      allPayments: prev?.allPayments ?? [],
       allTenants: (tenantRes.data ?? []).map((t: any) => ({
         id: t.id,
         full_name: t.full_name,
@@ -133,7 +171,7 @@ export default function DashboardScreen({ navigation }: Props) {
       })),
       openMaintenanceCount: maintRes.count ?? 0,
       activeNoticesCount: noticeRes.count ?? 0,
-    });
+    }));
 
     // Only update context selection when current value is missing or no longer valid.
     // This prevents silent refreshes from overwriting a selection the user made
@@ -143,7 +181,42 @@ export default function DashboardScreen({ navigation }: Props) {
       setSelectedBuildingId(allBuildings[0]?.id ?? '');
     }
 
+    hasLoadedRef.current = true;
     setLoading(false);
+
+    // Payment amounts arrive after the cards; the old amounts stay on screen while refreshing
+    const payRes = await paymentsPromise;
+    const payments = (payRes.data ?? []) as any[];
+    setData(prev => prev ? { ...prev, allPayments: payments } : prev);
+    setPaymentsLoading(false);
+
+    // Remember this month's totals per property, plus the counts, for the next visit
+    const monthKey = new Date().toISOString().substring(0, 7);
+    const totals: MonthTotals = {};
+    payments.forEach(p => {
+      const bid = p.tenants?.units?.buildings?.id;
+      if (!bid || p.payment_month?.substring(0, 7) !== monthKey) return;
+      const t = (totals[bid] ??= { collected: 0, pending: 0 });
+      t.collected += (p.amount_paid ?? 0) + (p.advance_paid ?? 0);
+      if (p.tenants?.is_active !== false) t.pending += p.outstanding ?? 0;
+    });
+    setMonthTotals(totals);
+    writeHomeCache<HomeCache>(ownerId, {
+      data: {
+        buildings: allBuildings,
+        totalBuildings: allBuildings.length,
+        allUnits: (unitRes.data ?? []) as any,
+        allPayments: [],
+        allTenants: (tenantRes.data ?? []).map((t: any) => ({
+          id: t.id, full_name: '', is_active: t.is_active, unit_id: t.unit_id,
+          building_id: t.units?.building_id, expected_vacate_date: t.expected_vacate_date,
+        })),
+        openMaintenanceCount: maintRes.count ?? 0,
+        activeNoticesCount: noticeRes.count ?? 0,
+      },
+      totals,
+      selectedBuildingId: selectedBuildingIdRef.current,
+    });
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -171,7 +244,9 @@ export default function DashboardScreen({ navigation }: Props) {
   }, [isWarning, daysLeft, user?.id]);
 
   // ── derived stats — always filtered by selected building ─────────────────
-  const selectedBuilding = data?.buildings.find(b => b.id === selectedBuildingId);
+  // Until Home's own data arrives, the property list loaded at start-up fills the dropdown
+  const selectedBuilding = data?.buildings.find(b => b.id === selectedBuildingId)
+    ?? (sharedBuildings.find(b => b.id === selectedBuildingId) as any);
 
   const isPGBuilding = selectedBuilding?.building_type === 'pg';
   const filteredUnits = (data?.allUnits ?? []).filter(u => u.building_id === selectedBuildingId);
@@ -215,18 +290,16 @@ export default function DashboardScreen({ navigation }: Props) {
     .filter(p => (p.tenants as any)?.is_active !== false)
     .reduce((s, p) => s + (p.outstanding ?? 0), 0);
 
-  const overduePayments = filteredPayments
-    .filter(p => isOverdue(p.payment_month) && p.status !== 'Paid')
-    .slice(0, 5)
-    .map(p => ({
-      tenant_name:   (p.tenants as any)?.full_name ?? '',
-      unit_number:   (p.tenants as any)?.units?.unit_number ?? '',
-      building_name: (p.tenants as any)?.units?.buildings?.name ?? '',
-      amount: p.outstanding ?? 0,
-      month:  p.payment_month,
-    }));
+  // Until this visit's payments arrive, the amounts remembered from the last visit are shown instead
+  const shownCollected: number | null = !paymentsLoading
+    ? collectedThisMonth
+    : (monthTotals ? (monthTotals[selectedBuildingId]?.collected ?? 0) : null);
+  const shownPending: number | null = !paymentsLoading
+    ? pendingThisMonth
+    : (monthTotals ? (monthTotals[selectedBuildingId]?.pending ?? 0) : null);
 
-  const dropdownLabel = selectedBuilding?.name ?? 'Select Property / Community';
+  const dropdownBuildings: any[] = data?.buildings ?? sharedBuildings;
+  const dropdownLabel = selectedBuilding?.name ?? (loading ? 'Loading…' : 'Select Property / Community');
 
   // Navigation helpers
   const buildingParam = { buildingId: selectedBuildingId, buildingName: selectedBuilding?.name };
@@ -272,7 +345,7 @@ export default function DashboardScreen({ navigation }: Props) {
           {/* Trigger row — always visible */}
           <TouchableOpacity
             style={styles.dropdownTriggerRow}
-            onPress={() => { if ((data?.buildings ?? []).length > 0) setDropdownOpen(v => !v); }}
+            onPress={() => { if (dropdownBuildings.length > 0) setDropdownOpen(v => !v); }}
             activeOpacity={0.8}
           >
             <Ionicons name="business-outline" size={16} color="#fff" />
@@ -285,13 +358,13 @@ export default function DashboardScreen({ navigation }: Props) {
                 </Text>
               )}
             </View>
-            <Ionicons name={dropdownArrow(dropdownOpen, (data?.buildings ?? []).length > 0)} size={16} color="rgba(255,255,255,0.8)" />
+            <Ionicons name={dropdownArrow(dropdownOpen, dropdownBuildings.length > 0)} size={16} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
 
           {/* List — appears inside the same box below the trigger row */}
-          {dropdownOpen && (data?.buildings ?? []).length > 0 && (
+          {dropdownOpen && dropdownBuildings.length > 0 && (
             <View style={styles.dropdownList}>
-              {(data?.buildings ?? []).map(item => {
+              {dropdownBuildings.map((item: any) => {
                 const isSelected = selectedBuildingId === item.id;
                 return (
                   <TouchableOpacity
@@ -305,7 +378,7 @@ export default function DashboardScreen({ navigation }: Props) {
                         {item.name}
                       </Text>
                       <Text style={styles.dropdownListItemSub}>
-                        {getPropBadge(item.building_type)} · {item.total_units} rooms / flats · {item.vacant_units} vacant
+                        {getPropBadge(item.building_type)}{item.total_units != null ? ` · ${item.total_units} rooms / flats · ${item.vacant_units} vacant` : ""}
                       </Text>
                     </View>
                     {isSelected && <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />}
@@ -346,7 +419,7 @@ export default function DashboardScreen({ navigation }: Props) {
         {/* ── Stat cards ── */}
         <View style={styles.grid}>
           <StatCard
-            label={isPGBuilding ? 'Total Beds' : 'Total Rooms / Flats'}
+            label={loading ? 'Total' : isPGBuilding ? 'Total Beds' : 'Total Rooms / Flats'}
             value={displayUnits}
             icon="home-outline"
             color="#7C3AED"
@@ -354,7 +427,7 @@ export default function DashboardScreen({ navigation }: Props) {
             loading={loading}
           />
           <StatCard
-            label={isPGBuilding ? 'Beds Occupied' : 'Occupied\n'}
+            label={loading ? 'Occupied\n' : isPGBuilding ? 'Beds Occupied' : 'Occupied\n'}
             value={Math.max(0, displayOccupied)}
             icon="person-add"
             color={COLORS.success}
@@ -362,7 +435,7 @@ export default function DashboardScreen({ navigation }: Props) {
             loading={loading}
           />
           <StatCard
-            label={isPGBuilding ? 'Beds Vacant' : 'Vacant\n'}
+            label={loading ? 'Vacant\n' : isPGBuilding ? 'Beds Vacant' : 'Vacant\n'}
             value={Math.max(0, displayVacant)}
             icon="key-outline"
             color="#D97706"
@@ -385,12 +458,12 @@ export default function DashboardScreen({ navigation }: Props) {
           <View style={styles.row}>
             <TouchableOpacity style={styles.colHalf} onPress={() => navigation.navigate('CollectedPayments', buildingParam)}>
               <Text style={styles.amtLabel}>Received (Rent + Dues)</Text>
-              <Text style={[styles.amtValue, { color: COLORS.success }]}>{formatCurrency(collectedThisMonth)}</Text>
+              <Text style={[styles.amtValue, { color: COLORS.success }]}>{shownCollected == null ? '—' : formatCurrency(shownCollected)}</Text>
               <Text style={styles.tapHint}>tap for details ›</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.colHalf, styles.borderLeft]} onPress={() => navigation.navigate('Outstanding', buildingParam)}>
               <Text style={styles.amtLabel}>Outstanding</Text>
-              <Text style={[styles.amtValue, { color: '#D97706' }]}>{formatCurrency(pendingThisMonth)}</Text>
+              <Text style={[styles.amtValue, { color: '#D97706' }]}>{shownPending == null ? '—' : formatCurrency(shownPending)}</Text>
               <Text style={styles.tapHint}>tap for details ›</Text>
             </TouchableOpacity>
           </View>
@@ -407,7 +480,7 @@ export default function DashboardScreen({ navigation }: Props) {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.serviceTitle}>Service Requests</Text>
-            <Text style={styles.serviceCount}>{data?.openMaintenanceCount ?? 0} Pending / In Progress</Text>
+            <Text style={styles.serviceCount}>{loading ? '—' : (data?.openMaintenanceCount ?? 0)} Pending / In Progress</Text>
           </View>
           <Ionicons name="chevron-forward" size={16} color={COLORS.muted} />
         </TouchableOpacity>
@@ -555,12 +628,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.6)',
     marginTop: 2,
   },
-  dropdownEmptyText: {
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.6)',
-    textAlign: 'center',
-    paddingVertical: 14,
-  },
   disabledNote: {
     backgroundColor: COLORS.primaryDark,
     paddingBottom: 10,
@@ -656,36 +723,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  noticeAlertCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 12,
-  },
-  noticeAlertIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#FDE68A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  noticeAlertTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#92400E',
-  },
-  noticeAlertSub: {
-    fontSize: 11,
-    color: '#B45309',
-    marginTop: 2,
-  },
-  serviceRow: { gap: 4 },
   serviceBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -730,25 +767,6 @@ const styles = StyleSheet.create({
   },
   tapHint: {
     fontSize: 10,
-    color: COLORS.muted,
-    marginTop: 2,
-  },
-  overdueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-  },
-  topBorder: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  overdueName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  overdueSub: {
-    fontSize: 11,
     color: COLORS.muted,
     marginTop: 2,
   },

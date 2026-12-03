@@ -22,7 +22,7 @@ type Props = {
 };
 
 export default function RecordPaymentScreen({ navigation, route }: Props) {
-  const { user, ownerId } = useAuth();
+  const { ownerId } = useAuth();
   const { tenantId, paymentId } = route.params;
   const [tenant, setTenant] = useState<any>(null);
   const [paymentMonth, setPaymentMonth] = useState(currentMonthDate());

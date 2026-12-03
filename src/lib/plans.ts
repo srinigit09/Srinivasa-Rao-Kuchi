@@ -3,16 +3,9 @@
 
 export type PlanName = 'unlimited' | '30days' | '1year' | 'custom';
 
-export const PLAN_LABELS: Record<PlanName, string> = {
-  unlimited: 'Unlimited',
-  '30days': '30 Days',
-  '1year': '1 Year',
-  custom: 'Custom',
-};
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function planDays(plan: PlanName, customDays: string): number | null {
+function planDays(plan: PlanName, customDays: string): number | null {
   if (plan === 'unlimited') return null;
   if (plan === '30days') return 30;
   if (plan === '1year') return 365;
@@ -21,7 +14,7 @@ export function planDays(plan: PlanName, customDays: string): number | null {
 }
 
 /** ISO timestamp the plan ends at, counted from now. null = never expires. */
-export function planValidUntil(plan: PlanName, customDays: string): string | null {
+function planValidUntil(plan: PlanName, customDays: string): string | null {
   const days = planDays(plan, customDays);
   return days === null ? null : new Date(Date.now() + days * DAY_MS).toISOString();
 }

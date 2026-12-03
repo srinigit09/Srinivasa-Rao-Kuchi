@@ -62,20 +62,9 @@ export const formatUnitBed = (
 export const formatMonth = (dateStr: string): string =>
   _formatMonth(_parse(dateStr));
 
-export const monthToDate = (year: number, month: number): string =>
-  `${year}-${String(month).padStart(2, '0')}-01`;
-
 export const currentMonthDate = (): string => {
   const now = new Date();
   return _formatYMD(new Date(now.getFullYear(), now.getMonth(), 1));
-};
-
-export const isOverdue = (paymentMonth: string): boolean => {
-  const d = _parse(paymentMonth);
-  const now = new Date();
-  const isThisMonth = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  const isPast = d < now;
-  return isPast && !isThisMonth;
 };
 
 export const openWhatsApp = (phone: string, message: string) => {
@@ -96,7 +85,7 @@ export const normalizeUpiPhone = (v: string): string => {
 };
 
 /** upi://pay link that opens the tenant's UPI app with payee, amount and note filled in. */
-export const buildUpiLink = (p: { upiId: string; payeeName?: string; amount: number; note?: string }): string => {
+const buildUpiLink = (p: { upiId: string; payeeName?: string; amount: number; note?: string }): string => {
   const q = [`pa=${encodeURIComponent(p.upiId.trim())}`];
   if (p.payeeName?.trim()) q.push(`pn=${encodeURIComponent(p.payeeName.trim())}`);
   if (p.amount > 0) q.push(`am=${p.amount.toFixed(2)}`);

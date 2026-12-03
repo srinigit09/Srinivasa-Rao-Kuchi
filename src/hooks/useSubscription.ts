@@ -1,6 +1,6 @@
 import { useAuth } from '../context/AuthContext';
 
-export interface SubscriptionInfo {
+interface SubscriptionInfo {
   /** null = no expiry applies */
   daysLeft: number | null;
   /** validity has ended (only ever true under the Paid model, never for the admin) */

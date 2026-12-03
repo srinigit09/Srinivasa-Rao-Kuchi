@@ -8,7 +8,7 @@ export type BuildingType =
 export type ResidentType = 'tenant' | 'owner_occupant' | 'guest';
 export type StayType = 'month' | 'week' | 'day';
 
-export type ResidentialUnitType =
+type ResidentialUnitType =
   | 'Room'
   | '1RK'
   | '1BHK'
@@ -22,7 +22,7 @@ export type ResidentialUnitType =
   | 'Entire Floor'
   | 'Entire Building';
 
-export type CommercialUnitType =
+type CommercialUnitType =
   | 'Shop / Retail Store'
   | 'Office Space'
   | 'Showroom'
@@ -34,12 +34,12 @@ export type CommercialUnitType =
   | 'Clinic / Pharmacy'
   | 'Industrial Shed';
 
-export type PGUnitType = 'Single' | '2-Sharing' | '3-Sharing' | '4-Sharing' | '5-Sharing';
-export type UnitType = ResidentialUnitType | CommercialUnitType | PGUnitType;
+type PGUnitType = 'Single' | '2-Sharing' | '3-Sharing' | '4-Sharing' | '5-Sharing';
+type UnitType = ResidentialUnitType | CommercialUnitType | PGUnitType;
 
-export type PaymentMode = 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
-export type PaymentStatus = 'Paid' | 'Partial' | 'Pending';
-export type IDType = 'Aadhaar' | 'PAN' | 'Passport' | 'Driving License';
+type PaymentMode = 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque';
+type PaymentStatus = 'Paid' | 'Partial' | 'Pending';
+type IDType = 'Aadhaar' | 'PAN' | 'Passport' | 'Driving License';
 
 // Maintenance & Services
 export type MaintenanceCategory =

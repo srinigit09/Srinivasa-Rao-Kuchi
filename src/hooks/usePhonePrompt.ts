@@ -8,10 +8,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // The counter lives on this device (AsyncStorage). The prompt only runs while the admin has turned
 // the verification switch on, for non-admin users that have no verified number yet.
 
-export const MAX_SKIPS = 8;
+const MAX_SKIPS = 8;
 const KEY_PREFIX = 'phone_prompt_';
 
-export type PhonePromptMode = 'none' | 'skippable' | 'forced';
+type PhonePromptMode = 'none' | 'skippable' | 'forced';
 
 const dayKey = () => {
   const d = new Date();

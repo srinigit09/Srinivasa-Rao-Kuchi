@@ -1,4 +1,5 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -7,6 +8,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { COLORS, PROPERTY_TYPES } from '../../constants';
 import { Building, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -34,8 +36,10 @@ export default function BuildingsScreen({ navigation }: Props) {
   const { user, ownerId } = useAuth();
   const guard = useWriteGuard();
   const { canManageProperty } = usePermissions();
+  const { setBuildings: setSharedBuildings } = useSelectedBuilding();
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
 
@@ -72,8 +76,13 @@ export default function BuildingsScreen({ navigation }: Props) {
       };
     });
     setBuildings(enriched);
+    setSharedBuildings(enriched.map((b: any) => ({ id: b.id, name: b.name, building_type: b.building_type })));
+    setLoading(false);
   }, [user]);
 
+  // Fetch once as soon as the tab is built (while another tab is showing), so the counts are already
+  // there the first time this tab is opened. Each later visit still refreshes quietly.
+  useEffect(() => { load(); }, [load]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Leaving the tab ends selection mode
   useCloseOnBlur(() => multi.clear());
@@ -124,7 +133,7 @@ export default function BuildingsScreen({ navigation }: Props) {
     <View style={styles.container}>
       <BlueBannerHeader
         title="Properties & Societies"
-        subtitle={`${buildings.length} propert${buildings.length !== 1 ? 'ies' : 'y'}  ·  ${totalUnits} rooms / flats  ·  ${totalVacant} vacant`}
+        subtitle={loading ? '' : `${buildings.length} propert${buildings.length !== 1 ? 'ies' : 'y'}  ·  ${totalUnits} rooms / flats  ·  ${totalVacant} vacant`}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -153,7 +162,7 @@ export default function BuildingsScreen({ navigation }: Props) {
             />}
           </View>
         }
-        ListEmptyComponent={
+        ListEmptyComponent={loading ? <LoadingState /> :
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🏡</Text>
             <Text style={styles.emptyTitle}>No properties added yet</Text>

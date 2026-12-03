@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
+import LoadingState from '../../components/common/LoadingState';
+import { getScreenCache, setScreenCache } from '../../lib/screenCache';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, RefreshControl,
 } from 'react-native';
@@ -9,7 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
-import { COLORS, PROPERTY_TYPES, statusLabel, propertyWithType } from '../../constants';
+import { COLORS, statusLabel, propertyWithType } from '../../constants';
 import { Tenant, BuildingType } from '../../types';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { formatMoveIn, showAlert, openWhatsApp, buildReminderMessage, formatUnitBed, ownerUpiDetails } from '../../utils';
@@ -36,34 +38,36 @@ interface BuildingSummary {
 export default function TenantsScreen({ navigation, route }: Props) {
   const { user, profile, ownerId, team } = useAuth();
   const { canManageResidents, canRecordPayments } = usePermissions();
-  const { selectedBuildingId: contextBuildingId } = useSelectedBuilding();
+  const { selectedBuildingId: contextBuildingId, buildings: sharedBuildings } = useSelectedBuilding();
 
-  const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId ?? '');
+  // Reopening the page starts from what it showed last time, so the list is never blank while it refreshes
+  const startBuildingId = contextBuildingId || sharedBuildings[0]?.id || '';
+  const cached = getScreenCache<{ tenants: Tenant[]; rentState: Record<string, { label: 'Paid' | 'Partial' | 'Due'; outstanding: number }> }>(`tenants:${ownerId}:${startBuildingId}`);
+  const [buildings, setBuildings] = useState<BuildingSummary[]>(sharedBuildings as BuildingSummary[]);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(contextBuildingId || sharedBuildings[0]?.id || '');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   // Track the last preselectedBuildingId we applied — only re-apply when it changes
   const appliedPreselectedRef = useRef<string>('');
   const [filterType, setFilterType] = useState<'ALL' | 'tenant' | 'owner_occupant' | 'guest'>('ALL');
 
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [filtered, setFiltered] = useState<Tenant[]>([]);
+  const [tenants, setTenants] = useState<Tenant[]>(cached?.tenants ?? []);
+  const [filtered, setFiltered] = useState<Tenant[]>(cached?.tenants ?? []);
   const [search, setSearch] = useState('');
   // load() is memoised on the property only, so it reads the live search / filter through refs
   const searchRef = useRef('');
   searchRef.current = search;
   const filterTypeRef = useRef<'ALL' | 'tenant' | 'owner_occupant' | 'guest'>('ALL');
   filterTypeRef.current = filterType;
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
   const guard = useWriteGuard();
   // This month's rent state per resident: Paid / Partial / Due (no record yet = Due)
-  const [rentState, setRentState] = useState<Record<string, { label: 'Paid' | 'Partial' | 'Due'; outstanding: number }>>({});
+  const [rentState, setRentState] = useState<Record<string, { label: 'Paid' | 'Partial' | 'Due'; outstanding: number }>>(cached?.rentState ?? {});
 
-  const load = useCallback(async (silent = false, forceBuildingId?: string) => {
+  const load = useCallback(async (forceBuildingId?: string) => {
     if (!user) return;
-    if (!silent) setLoading(true);
 
     // Load buildings for filter dropdown
     const { data: bldData } = await supabase
@@ -143,6 +147,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
         : { label: 'Due', outstanding: a.outstanding };
     });
     setRentState(state);
+    setScreenCache(`tenants:${ownerId}:${activeBuildingId}`, { tenants: enriched, rentState: state });
 
     setTenants(enriched);
     applyFilters(enriched, searchRef.current, filterTypeRef.current);
@@ -175,12 +180,12 @@ export default function TenantsScreen({ navigation, route }: Props) {
     if (preselected && appliedPreselectedRef.current !== preselected) {
       // Fresh navigation from Dashboard with a specific building
       appliedPreselectedRef.current = preselected;
-      load(false, preselected);
+      load(preselected);
     } else if (!appliedContextRef.current && contextBuildingId && contextBuildingId !== selectedBuildingId) {
       // First-time sync with Dashboard context
       appliedContextRef.current = true;
       setSelectedBuildingId(contextBuildingId);
-      load(false, contextBuildingId);
+      load(contextBuildingId);
     } else {
       load();
     }
@@ -197,7 +202,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
     setFiltered(tenants);
   });
 
-  const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const confirmDelete = () => {
     const ids = Array.from(multi.selected);
@@ -215,7 +220,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
             setDeleting(false);
             if (err) { showAlert('Error', err); return; }
             multi.clear();
-            load(true);
+            load();
           },
         },
       ],
@@ -234,7 +239,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
           onPress: async () => {
             const err = await deleteTenants([item.id]);
             if (err) { showAlert('Error', err); return; }
-            load(true);
+            load();
           },
         },
       ],
@@ -293,16 +298,17 @@ export default function TenantsScreen({ navigation, route }: Props) {
   };
 
   const handleBuildingSelect = (id: string) => {
+    if (id !== selectedBuildingId) setLoading(true);
     setSelectedBuildingId(id);
     setDropdownOpen(false);
     // Reload for newly selected building
-    load(false, id);
+    load(id);
   };
 
   const selectedBuilding = buildings.find(b => b.id === selectedBuildingId);
   const dropdownLabel = selectedBuilding?.name ?? 'Select Property / Community';
 
-  const bannerSubtitle = `${filtered.length} active resident${filtered.length !== 1 ? 's' : ''}`;
+  const bannerSubtitle = loading ? '' : `${filtered.length} active resident${filtered.length !== 1 ? 's' : ''}`;
 
   return (
     <View style={styles.container}>
@@ -415,7 +421,7 @@ export default function TenantsScreen({ navigation, route }: Props) {
             />
           </View>
         }
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>👤</Text>
             <Text style={styles.emptyTitle}>No residents found</Text>
@@ -521,11 +527,6 @@ export default function TenantsScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  dropdownBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border,
-    paddingHorizontal: 16, paddingVertical: 12,
-  },
   dropdownLabel: { flex: 1, fontSize: 14, fontWeight: '700', color: COLORS.text },
   segmentRow: {
     flexDirection: 'row',

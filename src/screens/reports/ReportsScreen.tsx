@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
   Modal,
@@ -82,7 +82,7 @@ function getDateRange(filter: FilterKey, customFrom: string, customTo: string) {
   }
 }
 
-export default function ReportsScreen({ navigation }: Props) {
+export default function ReportsScreen(_props: Props) {
   const { user, ownerId } = useAuth();
   const insets = useSafeAreaInsets();
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('thisMonth');
@@ -569,16 +569,6 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: '#fff',
-  },
-  dropdownBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    gap: 8,
-    marginBottom: 10,
   },
   dropdownLabel: {
     flex: 1,

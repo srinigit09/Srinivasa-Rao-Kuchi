@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { clearScreenCache } from '../lib/screenCache';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types';
 import { isBiometricEnabled, readLocked, writeLocked } from '../lib/appLock';
 
 // Global switches the admin controls (app_settings). Read after login and on every refreshProfile().
-export interface AppSettings {
+interface AppSettings {
   subscriptionModel: 'free' | 'paid';   // 'free' = nothing is ever restricted
   requirePhone: boolean;                // ask users to verify a mobile number
 }
@@ -13,7 +14,7 @@ export interface AppSettings {
 const DEFAULT_SETTINGS: AppSettings = { subscriptionModel: 'free', requirePhone: false };
 
 // A team the signed-in user was invited to (from the my_team_context() database function).
-export interface TeamMembership {
+interface TeamMembership {
   owner_id: string;
   owner_name: string | null;
   owner_upi: string | null;
@@ -102,6 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const fullSignOut = async () => {
+    clearScreenCache();
     await writeLocked(false);
     setLocked(false);
     await supabase.auth.signOut();

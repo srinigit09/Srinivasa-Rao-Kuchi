@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -48,8 +49,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
   const multi = useMultiSelect();
   const [deleting, setDeleting] = useState(false);
 
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  const load = useCallback(async () => {
     const [{ data: b }, { data: u }, { count: rCount }, { count: nCount }] = await Promise.all([
       supabase.from('buildings').select('*').eq('id', buildingId).single(),
       supabase.from('units').select('*, tenants(id, full_name, is_active, resident_type, bed_number)').eq('building_id', buildingId).order('unit_number'),
@@ -65,7 +65,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
   useCloseOnBlur(() => multi.clear());
-  const onRefresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const confirmDeleteSelected = () => {
     const ids = Array.from(multi.selected);
@@ -83,7 +83,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
             setDeleting(false);
             if (err) { showAlert('Error', err); return; }
             multi.clear();
-            load(true);
+            load();
           },
         },
       ],
@@ -224,7 +224,7 @@ export default function BuildingDetailScreen({ navigation, route }: Props) {
             />}
           </View>
         }
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>🚪</Text>
             <Text style={styles.emptyTitle}>No rooms / flats yet</Text>

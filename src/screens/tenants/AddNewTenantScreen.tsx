@@ -8,6 +8,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useSelectedBuilding } from '../../context/SelectedBuildingContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { COLORS, ID_TYPES, RESIDENT_TYPES, STAY_TYPES, propertyWithType } from '../../constants';
 import { formatCurrency, bedLabel, showAlert } from '../../utils';
@@ -17,6 +18,8 @@ import BlueBannerHeader from '../../components/common/BlueBannerHeader';
 import FormField from '../../components/common/FormField';
 import SelectField from '../../components/common/SelectField';
 import { DropdownBackdrop, DROPDOWN_Z, dropdownArrow, PropertyLabel } from '../../components/common/DropdownHelpers';
+import LoadingState from '../../components/common/LoadingState';
+import { getScreenCache, setScreenCache } from '../../lib/screenCache';
 import { useCloseOnBlur } from '../../hooks/useCloseOnBlur';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'AddNewTenant'>;
@@ -43,18 +46,24 @@ interface BuildingSummary {
 
 export default function AddNewTenantScreen({ navigation, route }: Props) {
   const { user, ownerId } = useAuth();
+  const { buildings: sharedBuildings } = useSelectedBuilding();
   const { canManageProperty } = usePermissions();
   const preselectedBuildingId = route.params?.preselectedBuildingId ?? '';
   const preselectedUnitId = route.params?.preselectedUnitId ?? '';
   const savedKey = route.params?.saved ?? 0;
 
-  const [allUnits, setAllUnits] = useState<VacantUnit[]>([]);
-  const [units, setUnits] = useState<VacantUnit[]>([]);
-  const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(preselectedBuildingId);
+  // Reopening the page starts from the rooms it showed last time, so the body is never blank while it refreshes
+  const startBuildingId = preselectedBuildingId || sharedBuildings[0]?.id || '';
+  const cached = getScreenCache<{ allUnits: VacantUnit[]; unitCounts: Record<string, number> }>(`addresident:${ownerId}`);
+  const [allUnits, setAllUnits] = useState<VacantUnit[]>(cached?.allUnits ?? []);
+  const [units, setUnits] = useState<VacantUnit[]>(
+    (cached?.allUnits ?? []).filter(u => !startBuildingId || u.building_id === startBuildingId),
+  );
+  const [buildings, setBuildings] = useState<BuildingSummary[]>(sharedBuildings as BuildingSummary[]);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(preselectedBuildingId || sharedBuildings[0]?.id || '');
   const [buildingDropdownOpen, setBuildingDropdownOpen] = useState(false);
   // number of units (vacant or not) in each property, to tell "no units yet" from "all occupied"
-  const [unitCounts, setUnitCounts] = useState<Record<string, number>>({});
+  const [unitCounts, setUnitCounts] = useState<Record<string, number>>(cached?.unitCounts ?? {});
   const [selected, setSelected] = useState<VacantUnit | null>(null);
   const [bedNumber, setBedNumber] = useState<number | null>(null);   // PG only: the bed slot (1, 2, 3…)
   const [renamingBeds, setRenamingBeds] = useState(false);
@@ -63,7 +72,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   // text typed into the unit dropdown to filter it
   const [query, setQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
 
   // Resident details (what used to be the separate "step 2" page)
@@ -79,7 +88,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   const unitInputRef = useRef<TextInput>(null);
   // currentBuildingRef holds the building the user has chosen on THIS screen
   // so re-focus (e.g. returning from the rent page) preserves the user's choice
-  const currentBuildingRef = useRef<string>(preselectedBuildingId);
+  const currentBuildingRef = useRef<string>(preselectedBuildingId || sharedBuildings[0]?.id || '');
   // Track the last preselectedBuildingId we applied — only re-apply when it changes
   const appliedPreselectedRef = useRef<string>('');
   // A unit passed in from another screen (e.g. "Add Resident" on a unit card), selected once loaded
@@ -88,6 +97,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   // true while the user is on the rent page, so coming back with "Back" keeps what was typed
   const keepDetailsRef = useRef(false);
   const lastSavedRef = useRef(0);
+  const hasLoadedRef = useRef(!!cached);
 
   const resetDetails = () => {
     setBedNumber(null);
@@ -103,7 +113,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
 
   const load = useCallback(async (silent = false, forceBuildingId?: string) => {
     if (!user) return;
-    if (!silent) setLoading(true);
+    if (!silent && !hasLoadedRef.current) setLoading(true);
 
     // Fetch buildings list
     const { data: bldData } = await supabase
@@ -123,7 +133,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       .eq('owner_id', ownerId)
       .order('unit_number');
 
-    if (!unitData) { setLoading(false); return; }
+    if (!unitData) { hasLoadedRef.current = true; setLoading(false); return; }
     const perBuilding: Record<string, number> = {};
     unitData.forEach((u: any) => {
       const bid = u.buildings?.id;
@@ -177,6 +187,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       );
 
     setAllUnits(vacantUnits);
+    setScreenCache(`addresident:${ownerId}`, { allUnits: vacantUnits, unitCounts: perBuilding });
 
     // A unit handed over by another screen wins over everything else
     const pendingId = pendingUnitRef.current;
@@ -194,6 +205,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
       : vacantUnits;
     setUnits(newUnits);
     if (pendingUnit) setSelected(pendingUnit);
+    hasLoadedRef.current = true;
     setLoading(false);
   }, [user]);
 
@@ -341,7 +353,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
   const anyDropdownOpen = buildingDropdownOpen || dropdownOpen;
   const isOwner = residentType === 'owner_occupant';
   const bannerSubtitle = loading
-    ? 'Loading...'
+    ? ''
     : `${units.length} vacant room${units.length !== 1 ? 's' : ''} / flat${units.length !== 1 ? 's' : ''} available`;
 
   return (
@@ -673,6 +685,7 @@ export default function AddNewTenantScreen({ navigation, route }: Props) {
             </TouchableOpacity>
           )}
 
+          {loading && units.length === 0 && <LoadingState />}
           {units.length === 0 && !loading && (
             <View style={styles.empty}>
               <Ionicons

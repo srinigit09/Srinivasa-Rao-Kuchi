@@ -4,7 +4,7 @@ import { PROPERTY_TYPES } from '../../constants';
 import { BuildingType } from '../../types';
 
 /** Short property-type tag shown under / next to a property name in every property dropdown. */
-export const propertyTypeBadge = (type?: BuildingType | string | null): string =>
+const propertyTypeBadge = (type?: BuildingType | string | null): string =>
   PROPERTY_TYPES.find(p => p.id === type)?.badge ?? '🏢 Property';
 
 /** Property name with its type underneath, for the trigger row and the items of a property dropdown. */

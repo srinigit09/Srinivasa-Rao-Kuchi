@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import LoadingState from '../../components/common/LoadingState';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
 } from 'react-native';
@@ -22,7 +23,7 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [tenant, setTenant] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
-
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
     const [{ data: t }, { data: p }] = await Promise.all([
       supabase.from('tenants').select('full_name, bed_number, units(unit_number, bed_labels, buildings(name, building_type))').eq('id', tenantId).single(),
@@ -30,6 +31,7 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
     ]);
     setTenant(t);
     setPayments((p ?? []) as Payment[]);
+    setLoading(false);
   }, [tenantId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -73,7 +75,7 @@ export default function PaymentHistoryScreen({ navigation, route }: Props) {
             </TouchableOpacity>
           </View>
         }
-        ListEmptyComponent={
+        ListEmptyComponent={loading ? <LoadingState /> :
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No payment records yet.</Text>
           </View>

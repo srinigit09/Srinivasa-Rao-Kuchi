@@ -20,7 +20,7 @@ type Props = {
 };
 
 export default function AddEditBuildingScreen({ navigation, route }: Props) {
-  const { user, ownerId } = useAuth();
+  const { ownerId } = useAuth();
   const editId = route.params?.buildingId;
   const [step, setStep] = useState<1 | 2>(editId ? 2 : 1);
   // true once the property is saved, so leaving the screen is not mistaken for "Back to step 1"
@@ -282,18 +282,6 @@ export default function AddEditBuildingScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: COLORS.white },
   container: { padding: 18, paddingBottom: 160 },
-  backStepBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    marginBottom: 8,
-  },
-  backStepText: {
-    color: COLORS.primary,
-    fontWeight: '700',
-    fontSize: 13,
-  },
   selectedBadge: {
     flexDirection: 'row',
     alignItems: 'center',

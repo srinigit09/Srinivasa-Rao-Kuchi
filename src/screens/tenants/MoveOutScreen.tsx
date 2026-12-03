@@ -6,7 +6,6 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { AppStackParamList } from '../../navigation/RootNavigator';
 import { supabase } from '../../lib/supabase';
-import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import FormField from '../../components/common/FormField';
 import DatePickerField from '../../components/common/DatePickerField';
@@ -20,7 +19,6 @@ type Props = {
 };
 
 export default function MoveOutScreen({ navigation, route }: Props) {
-  const { user } = useAuth();
   const { tenantId } = route.params;
   const [tenant, setTenant] = useState<any>(null);
   const [moveOutDate, setMoveOutDate] = useState(new Date().toISOString().split('T')[0]);

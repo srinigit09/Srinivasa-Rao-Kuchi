@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform,
+  StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -19,7 +19,7 @@ type Props = {
 };
 
 export default function AddEditVendorScreen({ navigation, route }: Props) {
-  const { user, ownerId } = useAuth();
+  const { ownerId } = useAuth();
   const vendorId = (route.params as any)?.vendorId;
 
   const [name, setName] = useState('');

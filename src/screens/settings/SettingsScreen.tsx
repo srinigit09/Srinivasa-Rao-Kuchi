@@ -185,7 +185,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { backgroundColor: COLORS.bg, paddingBottom: 16, flexGrow: 1 },
+  container: { backgroundColor: COLORS.bg, paddingBottom: 4, flexGrow: 1 },
   badgeRow: { marginTop: 4, marginBottom: 8 },
   adminRoleText: {
     color: '#D97706',
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
   },
   switchTitle: { fontSize: 14, fontWeight: '600', color: COLORS.text },
   switchSub: { fontSize: 12, color: COLORS.muted, marginTop: 2, paddingRight: 8 },
-  version: { textAlign: 'center', fontSize: 12, color: COLORS.muted, marginTop: 8 },
+  version: { textAlign: 'center', fontSize: 12, color: COLORS.muted, marginTop: 0, marginBottom: 4 },
   loginModeDesc: { fontSize: 13, color: COLORS.muted, marginBottom: 12, lineHeight: 18 },
   modeOption: {
     flexDirection: 'row',

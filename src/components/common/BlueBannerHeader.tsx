@@ -25,7 +25,8 @@ export default function BlueBannerHeader({ title, subtitle, onBack }: Props) {
           ) : <View style={styles.backPlaceholder} />}
           <View style={styles.textBlock}>
             <Text style={styles.title}>{title}</Text>
-            {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+            {/* An empty string (page still loading) keeps the line's height, so the banner never resizes when the count arrives */}
+            {subtitle !== undefined ? <Text style={styles.subtitle}>{subtitle || ' '}</Text> : null}
           </View>
           {/* Sub-screens (the ones with a back arrow) get a shortcut to Home. */}
           {onBack ? <HomeButton /> : null}
