@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { clearScreenCache } from '../lib/screenCache';
+import { clearHomeCache } from '../lib/dashboardCache';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types';
@@ -104,6 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const fullSignOut = async () => {
     clearScreenCache();
+    clearHomeCache();
     await writeLocked(false);
     setLocked(false);
     await supabase.auth.signOut();
