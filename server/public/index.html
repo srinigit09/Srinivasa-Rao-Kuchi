@@ -174,6 +174,31 @@ body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background
 .btn-del:hover  { background: #dc2626; color: #fff; }
 .btn-back { background: none; border: 1px solid #e2e8f0; color: #64748b; }
 .btn-back:hover { background: #f1f5f9; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { padding: 4px 10px; font-size: 12px; border-radius: 14px; border: 1.5px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; cursor: pointer; font-weight: 500; }
+.chip.on { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+.es-note { font-size: 12px; color: #64748b; line-height: 1.6; margin: 10px 0 0; }
+.es-actions { margin-top: 22px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+.es-step { font-size: 13px; color: #1e293b; margin: 12px 0 6px; }
+.es-step b { color: #1d4ed8; }
+.es-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.es-row input[type=text] { flex: 1 1 280px; min-width: 200px; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 13px; }
+.es-guide a.es-link { color: #1d4ed8; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.es-done { margin-top: 12px; padding: 8px 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; font-size: 12px; color: #166534; line-height: 1.6; }
+.es-help { margin: 0 0 16px; }
+.es-help > summary { display: inline-block; cursor: pointer; font-size: 13px; font-weight: 600; color: #1d4ed8; padding: 6px 14px; border: 1.5px solid #bfdbfe; background: #eff6ff; border-radius: 7px; list-style: none; user-select: none; }
+.es-help > summary::-webkit-details-marker { display: none; }
+.es-help > summary:hover { background: #dbeafe; }
+.es-help[open] > summary { margin-bottom: 12px; }
+.es-guide { background: #f8fafc; border: 1px solid #dbeafe; border-left: 4px solid #3b82d4; border-radius: 8px; padding: 14px 18px; margin: 0; counter-reset: es; }
+.es-guide h4 { font-size: 14px; margin: 0 0 4px; color: #1e3a5f; }
+.es-guide .es-guide-sub { font-size: 12px; color: #64748b; margin: 0 0 8px; }
+.es-guide .es-part { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: #3b82d4; margin: 12px 0 4px; }
+.es-guide ol { margin: 0; padding-left: 0; list-style: none; }
+.es-guide li { counter-increment: es; position: relative; padding: 5px 0 5px 34px; font-size: 13px; line-height: 1.55; }
+.es-guide li::before { content: counter(es); position: absolute; left: 0; top: 5px; width: 22px; height: 22px; border-radius: 50%; background: #3b82d4; color: #fff; font-size: 12px; font-weight: 700; text-align: center; line-height: 22px; }
+.es-guide code { background: #e2e8f0; padding: 1px 6px; border-radius: 4px; font-size: 12px; user-select: all; }
+.es-guide .es-warn { font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px; margin-top: 10px; line-height: 1.6; }
 
 /* Flash messages */
 .flash { padding: 10px 14px; border-radius: 7px; font-size: 13px; margin-bottom: 16px; display: none; font-weight: 500; }
@@ -303,6 +328,9 @@ tr:hover td { background: #f8fafc; }
         <a class="nav-link" onclick="showPage('networkSettings')" id="nav-networkSettings">
           <span class="icon">⚙️</span> Server & Network
         </a>
+        <a class="nav-link" onclick="showPage('emailSetup')" id="nav-emailSetup">
+          <span class="icon">✉️</span> E-mail Setup
+        </a>
         <a class="nav-link" onclick="showPage('changePassword')" id="nav-changePassword">
           <span class="icon">🔑</span> Admin Account
         </a>
@@ -405,11 +433,11 @@ tr:hover td { background: #f8fafc; }
             </div>
           </div>
           <div class="form-grid" style="margin-top:14px">
-            <div class="fg"><label>Contact Email</label><input type="email" id="cEmail" placeholder="admin@clinic.com"></div>
+            <div class="fg"><label>Contact Email(s)</label><input type="text" id="cEmail" placeholder="admin@clinic.com, manager@clinic.com"></div>
             <div class="fg">
-              <label>Email Notifications</label>
-              <div class="checkbox-row"><input type="checkbox" id="cEmailLogs"> Send Alarm Logs</div>
-              <div class="checkbox-row"><input type="checkbox" id="cEmailReports"> Send Reports</div>
+              <label>Automatic E-mail (optional)</label>
+              <div class="checkbox-row"><input type="checkbox" id="cEmailLogs"> E-mail every alarm</div>
+              <div class="checkbox-row"><input type="checkbox" id="cEmailReports"> E-mail monthly report</div>
             </div>
             <div class="fg" style="display:flex;align-items:flex-end">
               <button class="btn btn-primary" id="btnAddClient" style="width:100%">➕ Add Client</button>
@@ -429,7 +457,7 @@ tr:hover td { background: #f8fafc; }
       <div class="section">
         <div class="section-body" style="padding:0">
           <table>
-            <thead><tr><th>Clinic Name (Code)</th><th>Location</th><th>Users</th><th>Email</th><th>Notifications</th><th>Limit</th><th>Added</th><th style="text-align:right">Actions</th></tr></thead>
+            <thead><tr><th>Clinic Name (Code)</th><th>Location</th><th>Users</th><th>Email</th><th>Automatic E-mail</th><th>Limit</th><th>Added</th><th style="text-align:right">Actions</th></tr></thead>
             <tbody id="clientsTableBody"><tr class="empty-row"><td colspan="8">No clients yet</td></tr></tbody>
           </table>
         </div>
@@ -732,6 +760,80 @@ tr:hover td { background: #f8fafc; }
       </div>
     </div>
 
+    <!-- E-MAIL SETUP -->
+    <div class="tab-content" id="page-emailSetup">
+      <div class="page-title">E-mail Setup</div>
+      <div class="page-sub">Connect a mail account so this server can e-mail reports. Nothing is sent automatically unless you turn it on for a clinic.</div>
+      <div class="flash" id="esFlash"></div>
+      <div class="section" id="esGoogleSection" style="display:none">
+        <div class="section-hdr"><h3>Connect Gmail (recommended)</h3></div>
+        <div class="section-body">
+          <p class="es-note" style="margin:0 0 12px">Sign in with Google once. No App Password and no 2-Step Verification needed. The Google page opens in the browser on this computer: choose the Gmail account and click Allow.</p>
+          <p class="es-note" id="esGoogleStatus" style="margin:0 0 12px;font-weight:600"></p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="btnEsGoogle">Connect Gmail</button>
+            <button class="btn btn-secondary" id="btnEsGoogleTest" style="display:none">Send Test E-mail via Gmail</button>
+            <button class="btn btn-secondary" id="btnEsGoogleOff" style="display:none">Disconnect</button>
+          </div>
+          <p class="es-note" id="esGoogleLink" style="display:none;word-break:break-all"></p>
+        </div>
+      </div>
+      <div class="section">
+        <div class="section-hdr"><h3 id="esSmtpTitle">Mail account</h3></div>
+        <div class="section-body">
+          <p class="es-note" id="esStatus" style="margin:0 0 14px"></p>
+          <details class="es-help" id="esHelp">
+            <summary>ⓘ Setup instructions — click to show / hide</summary>
+            <div class="es-guide" id="esGuide"></div>
+          </details>
+          <div class="form-grid">
+            <div class="fg"><label>Provider</label>
+              <select id="esPreset">
+                <option value="gmail">Gmail</option>
+                <option value="outlook">Microsoft 365 / Outlook</option>
+                <option value="other">Other mail server</option>
+              </select>
+            </div>
+            <div class="fg"><label>SMTP Server</label><input type="text" id="esHost" placeholder="smtp.gmail.com" autocomplete="off"></div>
+            <div class="fg"><label>Port</label><input type="number" id="esPort" value="587" min="1" max="65535"></div>
+            <div class="fg"><label>Connection</label>
+              <select id="esSecure">
+                <option value="0">STARTTLS (port 587)</option>
+                <option value="1">TLS from the start (port 465)</option>
+              </select>
+            </div>
+            <div class="fg"><label>Login (e-mail address)</label><input type="text" id="esUser" placeholder="clinic.alerts@gmail.com" autocomplete="off"></div>
+            <div class="fg"><label>Password</label><input type="password" id="esPass" autocomplete="new-password"></div>
+            <div class="fg" style="grid-column:1/-1"><label>Sent from (shown to the reader)</label><input type="text" id="esFrom" placeholder="Panic Alarm &lt;clinic.alerts@gmail.com&gt;" autocomplete="off"></div>
+          </div>
+          <p class="es-note" id="esPresetHelp"></p>
+
+          <div class="es-actions">
+            <div class="es-step"><b>Step 1.</b> Send a test e-mail to check the details above (nothing is saved yet)</div>
+            <div class="es-row">
+              <input type="text" id="esTestTo" placeholder="an address you can open, e.g. you@example.com" autocomplete="off">
+              <button class="btn btn-success" id="btnEsTest">Send Test E-mail</button>
+            </div>
+            <div class="es-step"><b>Step 2.</b> When the test e-mail arrives, save</div>
+            <div class="es-row">
+              <button class="btn btn-primary" id="btnEsSave">Save</button>
+              <button class="btn btn-secondary" id="btnEsRemove" title="Forget the saved mail account">Remove saved settings</button>
+            </div>
+            <p class="es-note" id="esTestNote" style="margin-top:8px">This test uses the details in the form above. If Connect Gmail is used, test it with the button in the Connect Gmail section.</p>
+          </div>
+        </div>
+      </div>
+      <div class="section">
+        <div class="section-hdr"><h3>Automatic alarm e-mail (optional)</h3></div>
+        <div class="section-body">
+          <div class="fg"><label>Also e-mail EVERY alarm of every clinic to (up to 5, comma separated — leave empty for none)</label>
+            <input type="text" id="esAlarmTo" placeholder="security@clinic.org" autocomplete="off">
+          </div>
+          <p class="es-note">This address is saved together with the account when you press <b>Save</b> above. Per clinic, turn on <b>E-mail every alarm</b> and <b>E-mail monthly report</b> in Add / Edit Client. Both are off by default, so nothing is e-mailed until you choose. You can always send a report yourself from Reports or Alarm Logs → Email.</p>
+        </div>
+      </div>
+    </div>
+
     <!-- CHANGE PASSWORD -->
     <div class="tab-content" id="page-changePassword">
       <div class="page-title">Admin Account & Credentials</div>
@@ -766,10 +868,11 @@ tr:hover td { background: #f8fafc; }
 <!-- ── Edit Client Modal ── -->
 <div class="modal-bg" id="emailLogsModal">
   <div class="modal">
-    <div class="modal-title">E-mail alarm logs</div>
+    <div class="modal-title">E-mail report</div>
     <div class="fg">
       <label>Send to (up to 5 e-mail addresses, comma separated)</label>
       <input type="text" id="emailLogsTo" placeholder="name@clinic.org, other@clinic.org" autocomplete="off">
+      <div class="chips" id="emailLogsKnown"></div>
     </div>
     <p class="pw-hint" id="emailLogsNote" style="margin-top:10px"></p>
     <div class="modal-btns">
@@ -791,12 +894,12 @@ tr:hover td { background: #f8fafc; }
         <label>Location</label>
         <select id="ecLocation"><option value="">None</option></select>
       </div>
-      <div class="fg" style="grid-column:1/-1"><label>Contact Email</label><input type="email" id="ecEmail" placeholder="admin@clinic.com"></div>
+      <div class="fg" style="grid-column:1/-1"><label>Contact Email(s) — up to 5, comma separated</label><input type="text" id="ecEmail" placeholder="admin@clinic.com, manager@clinic.com"></div>
       <div class="fg" style="grid-column:1/-1">
-        <label>Email Notifications</label>
+        <label>Automatic E-mail (optional)</label>
         <div style="display:flex;gap:24px;margin-top:4px">
-          <div class="checkbox-row"><input type="checkbox" id="ecEmailLogs"> Send Alarm Logs</div>
-          <div class="checkbox-row"><input type="checkbox" id="ecEmailReports"> Send Reports</div>
+          <div class="checkbox-row"><input type="checkbox" id="ecEmailLogs"> E-mail every alarm</div>
+          <div class="checkbox-row"><input type="checkbox" id="ecEmailReports"> E-mail monthly report</div>
         </div>
       </div>
     </div>
@@ -919,6 +1022,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initDeptBlocks();
   initLogsClear();
   initDashClear();
+  initEmailSetup();
 });
 
 function bootApp() {
@@ -1062,6 +1166,7 @@ async function showPage(page) {
   if (page === 'logs')        loadLogs();
   if (page === 'reports')     loadReportClinics();
   if (page === 'networkSettings') loadNetworkSettings();
+  if (page === 'emailSetup')  loadEmailSetup();
   if (page === 'changePassword') {
     document.getElementById('cpUsername').value = window._currentAdminUsername || 'admin';
     ['cpCurrent','cpNew','cpConfirm'].forEach(id => document.getElementById(id).value = '');
@@ -1244,7 +1349,7 @@ async function loadClients() {
   clientCache.clear();
   data.forEach(c => clientCache.set(c.id, c));
   tbody.innerHTML = data.map(c => {
-    const emailIcons = [c.email_logs ? '📧 Logs' : '', c.email_reports ? '📊 Reports' : ''].filter(Boolean).join(', ') || '—';
+    const emailIcons = [c.email_logs ? '📧 Every alarm' : '', c.email_reports ? '📊 Monthly report' : ''].filter(Boolean).join(', ') || 'Off';
     return `<tr>
       <td>
         <span class="client-link" onclick="drillClient(${c.id},'${esc(c.client_name)}','${esc(c.hospital_code)}')">${esc(c.client_name)}</span>
@@ -1665,11 +1770,290 @@ let _emailLogsFilter = {};
 async function openEmailLogs(filter) {
   _emailLogsFilter = filter || {};
   const note = document.getElementById('emailLogsNote');
-  note.textContent = 'The logs are sent as a CSV attachment.';
-  const st = await api('GET', '/api/admin/smtp-status');
-  if (st && st.configured === false) note.textContent = 'E-mail (SMTP) is not configured on this server yet. Ask your administrator to set the SMTP properties in server.env, then restart the server.';
+  const input = document.getElementById('emailLogsTo');
+  const chips = document.getElementById('emailLogsKnown');
+  note.textContent = 'The report is sent as a CSV attachment.';
+  input.value = '';
+  chips.innerHTML = '';
+  const [st, clients] = await Promise.all([api('GET', '/api/admin/smtp-status'), api('GET', '/api/admin/clients')]);
+  if (st && st.configured === false) note.textContent = 'E-mail is not set up yet. Open Settings → E-mail Setup first.';
+  // Offer the e-mail address(es) already saved for the clinic(s) in this report; the admin may also type any other address
+  const known = [];
+  (Array.isArray(clients) ? clients : []).forEach(c => {
+    if (_emailLogsFilter.hospital_code && String(c.hospital_code).toUpperCase() !== String(_emailLogsFilter.hospital_code).toUpperCase()) return;
+    String(c.email || '').split(/[,;\s]+/).filter(Boolean).forEach(e => { if (!known.includes(e)) known.push(e); });
+  });
+  known.forEach(e => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = e;
+    b.addEventListener('click', () => toggleReportAddress(e, b));
+    chips.appendChild(b);
+  });
+  if (known.length) note.textContent += ' Click a saved address to add or remove it, or type any other address.';
   document.getElementById('emailLogsModal').classList.add('open');
-  document.getElementById('emailLogsTo').focus();
+  input.focus();
+}
+
+function toggleReportAddress(email, chip) {
+  const input = document.getElementById('emailLogsTo');
+  const list = input.value.split(/[,;\s]+/).filter(Boolean);
+  const at = list.findIndex(x => x.toLowerCase() === email.toLowerCase());
+  if (at >= 0) { list.splice(at, 1); chip.classList.remove('on'); }
+  else { list.push(email); chip.classList.add('on'); }
+  input.value = list.join(', ');
+}
+
+// ── E-mail Setup page ──────────────────────────────────────────
+const EMAIL_PRESETS = {
+  gmail:   { host: 'smtp.gmail.com',     port: 587, secure: '0', help: 'A normal Gmail password will not work here. It must be a Google App Password. A dedicated Gmail account for this is recommended.' },
+  outlook: { host: 'smtp.office365.com', port: 587, secure: '0', help: 'Microsoft is phasing out password sign-in for SMTP. If the test fails with a login error, ask your Microsoft 365 administrator.' },
+  other:   { host: '', port: 587, secure: '0', help: 'The mail server must have a valid security certificate. Self-signed certificates are rejected.' },
+};
+
+// Step-by-step instructions (collapsed under "Setup instructions"). {part:'...'} = a heading, strings = numbered steps.
+// In a step, |text| is shown as highlighted text and {{page|text}} is a link that opens that help page
+// (see HELP_PAGES in server.js) in this computer's normal browser. Static text only: built with textContent, never as HTML.
+const EMAIL_GUIDES = {
+  gmail: {
+    title: 'How to set up Gmail (about 5 minutes, once)',
+    sub: 'Gmail does not accept your normal password from a program. You create a special 16-letter App Password instead.',
+    steps: [
+      { part: 'A. In Google (opens in your browser)' },
+      'Sign in to the Gmail account the app will send from: {{google_account|open your Google account}}.',
+      'Click Security, then 2-Step Verification, and turn it on (skip this if it already says On). Google asks for a phone number and a code.',
+      'Open {{google_app_passwords|the App passwords page}}. Type the name Panic Alarm and click Create.',
+      'Google shows a 16-letter password such as |abcd efgh ijkl mnop|. Copy it now. Google never shows it again.',
+      { part: 'B. Back on this page' },
+      'Provider is Gmail (already selected). Type the full Gmail address in "Login (e-mail address)".',
+      'Paste the 16-letter App Password in "Password". Spaces are removed automatically.',
+      'Just below the form, type an address you can open and click Send Test E-mail. A green message means it worked. Check the inbox and the spam folder.',
+      'When the test e-mail has arrived, click Save, right below it. The test does not save anything, so this last step is required.',
+    ],
+    done: 'Done: the top of this section says "E-mail is set up: your-address@gmail.com via smtp.gmail.com". Nothing else is needed and no restart is required.',
+    warn: 'If the App passwords page says it is not available: 2-Step Verification is not on yet, or the account is a Google Workspace account whose administrator has blocked it.',
+  },
+  outlook: {
+    title: 'How to set up Microsoft 365 / Outlook',
+    sub: 'Use a mailbox that is only for this purpose, for example alerts@yourclinic.com.',
+    steps: [
+      { part: 'A. Ask your Microsoft 365 administrator' },
+      'Ask them to turn on Authenticated SMTP for that mailbox (in the Microsoft 365 admin center, open the user, then Mail, then Manage email apps).',
+      { part: 'B. On this page' },
+      'Provider is Microsoft 365 / Outlook (already selected). Type the full mailbox address in "Login (e-mail address)" and its password in "Password".',
+      'Just below the form, type an address you can open and click Send Test E-mail.',
+      'When the test e-mail has arrived, click Save, right below it.',
+    ],
+    done: 'Done: the top of this section says "E-mail is set up: your-address via smtp.office365.com".',
+    warn: 'Microsoft is phasing out password sign-in for SMTP. If the test fails with a login error even though the password is right, your organisation may have it switched off. Use a Gmail account instead, or ask your administrator.',
+  },
+  other: {
+    title: 'How to set up another mail server',
+    sub: 'Ask your mail provider or IT team for the three things below.',
+    steps: [
+      { part: 'A. Get these from your mail provider' },
+      'The SMTP server name (for example mail.yourclinic.com), the port (usually 587, or 465), and whether it needs a login.',
+      { part: 'B. On this page' },
+      'Type the server name and port. For port 465 choose "TLS from the start", otherwise leave STARTTLS.',
+      'If a login is needed, type the user name and password. If not, leave both empty.',
+      'In "Sent from", type the address the e-mails should come from, for example Panic Alarm <alerts@yourclinic.com>.',
+      'Just below the form, type an address you can open and click Send Test E-mail. When it arrives, click Save.',
+    ],
+    done: 'Done: the top of this section says "E-mail is set up: … via your-server".',
+    warn: 'The mail server must have a valid security certificate. Self-signed certificates are rejected on purpose.',
+  },
+};
+
+async function esOpenHelp(page) {
+  const r = await api('POST', '/api/admin/email-settings/open-help', { page });
+  if (r.error) { esFlash(r.error, false); return; }
+  if (!r.opened) esFlash('Could not open the browser. Open this address yourself: ' + r.url, false);
+}
+
+function esRenderGuide(name) {
+  const g = EMAIL_GUIDES[name] || EMAIL_GUIDES.other;
+  const box = document.getElementById('esGuide');
+  box.textContent = '';
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  // Splits "...{{page|label}}..." and "...|code|..." into text, links and highlighted pieces
+  const fill = (parent, str) => {
+    str.split(/(\{\{[a-z_]+\|[^}]+\}\})/).forEach((chunk) => {
+      const m = /^\{\{([a-z_]+)\|([^}]+)\}\}$/.exec(chunk);
+      if (m) {
+        const a = el('a', 'es-link', m[2]);
+        a.href = '#'; a.title = 'Opens in your web browser';
+        a.addEventListener('click', (ev) => { ev.preventDefault(); esOpenHelp(m[1]); });
+        parent.appendChild(a);
+        return;
+      }
+      chunk.split('|').forEach((t, i) => { if (t) parent.appendChild(i % 2 ? el('code', '', t) : document.createTextNode(t)); });
+    });
+  };
+  box.appendChild(el('h4', '', g.title));
+  box.appendChild(el('p', 'es-guide-sub', g.sub));
+  let ol = null;
+  g.steps.forEach((s) => {
+    if (typeof s === 'object') { box.appendChild(el('div', 'es-part', s.part)); ol = null; return; }
+    if (!ol) { ol = el('ol'); box.appendChild(ol); }
+    const li = el('li'); fill(li, s); ol.appendChild(li);
+  });
+  if (g.done) box.appendChild(el('div', 'es-done', g.done));
+  if (g.warn) box.appendChild(el('div', 'es-warn', g.warn));
+}
+
+function esFlash(msg, ok) {
+  const el = document.getElementById('esFlash');
+  el.textContent = msg; el.className = 'flash ' + (ok ? 'ok' : 'err'); el.style.display = 'block';
+  // The buttons are near the bottom of the page, so make sure the result is seen
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function esApplyPreset(name, fill) {
+  const p = EMAIL_PRESETS[name] || EMAIL_PRESETS.other;
+  if (fill) {
+    document.getElementById('esHost').value = p.host;
+    document.getElementById('esPort').value = p.port;
+    document.getElementById('esSecure').value = p.secure;
+  }
+  document.getElementById('esPresetHelp').textContent = p.help;
+  esRenderGuide(name);
+}
+
+let _esPoll = null;
+function esStopPoll() { if (_esPoll) { clearInterval(_esPoll); _esPoll = null; } }
+
+// Shows the Connect Gmail section; also called while waiting for the Google page to finish
+function esRenderGoogle(s) {
+  const g = s.google || {};
+  const sec = document.getElementById('esGoogleSection');
+  sec.style.display = g.available ? '' : 'none';
+  document.getElementById('esSmtpTitle').textContent = g.available ? 'Or use an App Password / other mail server' : 'Mail account';
+  const st = document.getElementById('esGoogleStatus');
+  const waiting = g.flow && g.flow.state === 'waiting';
+  if (g.connected) st.textContent = `Connected: ${g.email}`;
+  else if (g.revoked) st.textContent = `Access for ${g.email} was removed or expired. Click Connect Gmail to connect again.`;
+  else if (waiting) st.textContent = 'Waiting for you to finish in the browser…';
+  else st.textContent = 'Not connected.';
+  const btn = document.getElementById('btnEsGoogle');
+  btn.disabled = !!waiting;
+  btn.textContent = g.connected ? 'Connect a different account' : 'Connect Gmail';
+  document.getElementById('btnEsGoogleTest').style.display = g.connected ? '' : 'none';
+  document.getElementById('btnEsGoogleOff').style.display = g.connected || g.revoked ? '' : 'none';
+  if (!waiting) document.getElementById('esGoogleLink').style.display = 'none';
+}
+
+function esWatchGoogle() {
+  esStopPoll();
+  let tries = 0;
+  _esPoll = setInterval(async () => {
+    const page = document.getElementById('page-emailSetup');
+    if (!page || !page.classList.contains('active') || ++tries > 160) { esStopPoll(); return; }
+    const s = await api('GET', '/api/admin/email-settings');
+    if (s.error) return;
+    const f = (s.google && s.google.flow) || {};
+    if (f.state === 'waiting') return;
+    esStopPoll();
+    await loadEmailSetup();
+    if (f.state === 'error') esFlash(f.error || 'Gmail could not be connected.', false);
+    else if (s.google && s.google.connected) esFlash('✅ Gmail connected: ' + s.google.email, true);
+  }, 2000);
+}
+
+async function loadEmailSetup() {
+  document.getElementById('esFlash').style.display = 'none';
+  const s = await api('GET', '/api/admin/email-settings');
+  if (s.error) { esFlash(s.error, false); return; }
+  esRenderGoogle(s);
+  if (s.google && s.google.flow && s.google.flow.state === 'waiting') esWatchGoogle();
+  document.getElementById('esHost').value   = s.host || '';
+  document.getElementById('esPort').value   = s.port || 587;
+  document.getElementById('esSecure').value = s.secure ? '1' : '0';
+  document.getElementById('esUser').value   = s.user || '';
+  document.getElementById('esFrom').value   = s.from || '';
+  document.getElementById('esPass').value   = '';
+  document.getElementById('esPass').placeholder = s.hasPassword ? '•••••••• (saved — leave blank to keep)' : '';
+  document.getElementById('esAlarmTo').value = s.alarm_email_to || '';
+  const host = String(s.host || '').toLowerCase();
+  const preset = /gmail|googlemail/.test(host) ? 'gmail' : (/office365|outlook/.test(host) ? 'outlook' : (host ? 'other' : 'gmail'));
+  document.getElementById('esPreset').value = preset;
+  esApplyPreset(preset, !host);
+  let msg;
+  if (s.method === 'google') msg = `E-mail is sent through the connected Gmail account (${s.google.email}). The details below are not used while Gmail is connected.`;
+  else if (!s.configured) msg = 'E-mail is not set up yet.';
+  else if (s.source === 'server.env') msg = `E-mail is set up through the server.env file (${s.host}). Saving here replaces it.`;
+  else msg = `E-mail is set up: ${s.user || s.from} via ${s.host}.`;
+  document.getElementById('esStatus').textContent = msg;
+}
+
+function esForm() {
+  return {
+    host: document.getElementById('esHost').value.trim(),
+    port: parseInt(document.getElementById('esPort').value, 10),
+    secure: document.getElementById('esSecure').value === '1',
+    user: document.getElementById('esUser').value.trim(),
+    pass: document.getElementById('esPass').value,
+    from: document.getElementById('esFrom').value.trim(),
+  };
+}
+
+function initEmailSetup() {
+  document.getElementById('esPreset').addEventListener('change', (e) => esApplyPreset(e.target.value, true));
+  document.getElementById('esPort').addEventListener('input', (e) => {
+    if (e.target.value === '465') document.getElementById('esSecure').value = '1';
+    if (e.target.value === '587') document.getElementById('esSecure').value = '0';
+  });
+  document.getElementById('btnEsSave').addEventListener('click', async () => {
+    const f = esForm();
+    if (!f.host) { esFlash('Enter the SMTP server, or use "Remove saved settings".', false); return; }
+    const r = await api('PUT', '/api/admin/email-settings', { ...f, alarm_email_to: document.getElementById('esAlarmTo').value.trim() });
+    if (r.error) { esFlash(r.error, false); return; }
+    esFlash('✅ ' + r.message, true);
+    document.getElementById('esPass').value = '';
+    loadEmailSetup().then(() => esFlash('✅ ' + r.message, true));
+  });
+  document.getElementById('btnEsRemove').addEventListener('click', async () => {
+    if (!confirm('Remove the saved e-mail account? E-mail will stop working until it is set up again.')) return;
+    const r = await api('PUT', '/api/admin/email-settings', { host: '', alarm_email_to: document.getElementById('esAlarmTo').value.trim() });
+    if (r.error) { esFlash(r.error, false); return; }
+    loadEmailSetup().then(() => esFlash('✅ ' + r.message, true));
+  });
+  document.getElementById('btnEsGoogle').addEventListener('click', async () => {
+    const r = await api('POST', '/api/admin/email-settings/google/start', {});
+    if (r.error) { esFlash(r.error, false); return; }
+    if (r.opened) {
+      esFlash('The Google sign-in page was opened in your browser. Choose the Gmail account and click Allow.', true);
+    } else if (r.url) {
+      const el = document.getElementById('esGoogleLink');
+      el.textContent = 'Open this address in a browser on this computer to continue: ' + r.url;
+      el.style.display = 'block';
+    }
+    await loadEmailSetup();
+    esWatchGoogle();
+  });
+  document.getElementById('btnEsGoogleOff').addEventListener('click', async () => {
+    if (!confirm('Disconnect Gmail? E-mail will stop working until it is connected or set up again.')) return;
+    const r = await api('POST', '/api/admin/email-settings/google/disconnect', {});
+    await loadEmailSetup();
+    esFlash(r.error ? r.error : '✅ ' + r.message, !r.error);
+  });
+  document.getElementById('btnEsGoogleTest').addEventListener('click', async () => {
+    const to = document.getElementById('esTestTo').value.trim();
+    if (!to) { esFlash('Enter the address that should receive the test e-mail (see "Send a test e-mail to" below).', false); return; }
+    const btn = document.getElementById('btnEsGoogleTest');
+    btn.disabled = true; btn.textContent = 'Sending…';
+    const r = await api('POST', '/api/admin/email-settings/test', { via: 'google', to });
+    btn.disabled = false; btn.textContent = 'Send Test E-mail via Gmail';
+    esFlash(r.error ? r.error : '✅ ' + r.message, !r.error);
+    if (r.error) loadEmailSetup().then(() => esFlash(r.error, false));
+  });
+  document.getElementById('btnEsTest').addEventListener('click', async () => {
+    const to = document.getElementById('esTestTo').value.trim();
+    if (!to) { esFlash('Enter the address that should receive the test e-mail.', false); return; }
+    const btn = document.getElementById('btnEsTest');
+    btn.disabled = true; btn.textContent = 'Sending…';
+    const r = await api('POST', '/api/admin/email-settings/test', { ...esForm(), to });
+    btn.disabled = false; btn.textContent = 'Send Test E-mail';
+    esFlash(r.error ? r.error : '✅ ' + r.message, !r.error);
+  });
 }
 
 // ── Logs ───────────────────────────────────────────────────────

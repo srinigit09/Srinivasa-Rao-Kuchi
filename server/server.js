@@ -38,6 +38,7 @@ const path        = require('path');
 const fs          = require('fs');
 const eventLog = require('./event-log');
 const mailer   = require('./mailer');
+const monthlyReport = require('./monthly-report');
 const { queryLogRows, toCsv, buildAlarmEmail } = require('./alarm-logs');
 const { createLicense } = require('./license');
 const { requireAdmin, requireClient, adminLogin, signClientToken, signAdminToken, DEFAULT_ADMIN_PASSWORD } = require('./auth');
@@ -371,6 +372,16 @@ const license = createLicense({
   publicKeys: loadPublicKeys(),
 });
 
+// E-mail settings saved in the admin panel live in the database; the password is encrypted with a key tied to this computer
+mailer.init({
+  log: eventLog,
+  store: {
+    get: (k) => { const r = getSetting.get(k); return r ? r.value : null; },
+    set: (k, v) => setSetting.run(k, v),
+  },
+  keyMaterial: () => license.machineId(),
+});
+
 // Activation and password-reset routes are only meant for the server's own login window,
 // so other computers on the network cannot use them (or lock them with wrong guesses).
 function localOnly(req, res, next) {
@@ -537,17 +548,29 @@ function parseLimit(v) {
   return Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 0;
 }
 
+// Clinic contact e-mail: blank = none, otherwise 1 to 5 valid addresses. Returns { value } (stored text) or { error }.
+function cleanClinicEmail(v) {
+  const text = String(v == null ? '' : v).trim();
+  if (!text) return { value: null };
+  const list = mailer.strictRecipients(text);
+  if (!list) return { error: `Enter 1 to ${mailer.MAX_RECIPIENTS} valid e-mail addresses, separated by commas` };
+  return { value: list.join(', ') };
+}
+
 // POST /api/admin/clients  { client_name, hospital_code, system_limit, email, email_logs, email_reports, location }
+// email_logs = e-mail every alarm to the clinic address(es); email_reports = e-mail the monthly report to them
 app.post('/api/admin/clients', requireAdmin, (req, res) => {
   const { client_name, hospital_code, system_limit = 100, email = null, email_logs = 0, email_reports = 0, location = null } = req.body || {};
   if (!client_name || !hospital_code)
     return res.status(400).json({ error: 'client_name and hospital_code required' });
   const limit = parseLimit(system_limit);
   if (!limit) return res.status(400).json({ error: 'System Limit must be a whole number from 1 to 10000' });
+  const mail = cleanClinicEmail(email);
+  if (mail.error) return res.status(400).json({ error: mail.error });
   try {
     const r = createClient.run(
       client_name.trim(), hospital_code.trim().toUpperCase(), limit,
-      email || null, email_logs ? 1 : 0, email_reports ? 1 : 0, location || null
+      mail.value, email_logs ? 1 : 0, email_reports ? 1 : 0, location || null
     );
     res.status(201).json({ id: r.lastInsertRowid, message: 'Client created' });
   } catch (e) {
@@ -564,11 +587,13 @@ app.put('/api/admin/clients/:id', requireAdmin, (req, res) => {
   if (!c) return res.status(404).json({ error: 'Client not found' });
   const limit = system_limit === undefined || system_limit === '' ? c.system_limit : parseLimit(system_limit);
   if (!limit) return res.status(400).json({ error: 'System Limit must be a whole number from 1 to 10000' });
+  const mail = email !== undefined ? cleanClinicEmail(email) : { value: c.email };
+  if (mail.error) return res.status(400).json({ error: mail.error });
   updateClient.run(
     client_name  || c.client_name,
     (hospital_code || c.hospital_code).toUpperCase(),
     limit,
-    email         !== undefined ? email         : c.email,
+    mail.value,
     email_logs    !== undefined ? (email_logs ? 1 : 0)   : c.email_logs,
     email_reports !== undefined ? (email_reports ? 1 : 0): c.email_reports,
     location      !== undefined ? (location || null)     : c.location,
@@ -772,15 +797,129 @@ app.get('/api/admin/logs/export', requireAdmin, (req, res) => {
   res.send(toCsv(r.rows, parseTzOffset(req.query.tz)));
 });
 
+// Extra address(es) that receive EVERY alarm of every clinic: saved in the admin panel (even if saved empty = none),
+// otherwise ALARM_EMAIL_TO from server.env
+function alarmExtraRecipients() {
+  let row = null;
+  try { row = getSetting.get('alarm_email_to'); } catch { /* treat as not saved */ }
+  return mailer.parseRecipients(row && row.value != null ? row.value : process.env.ALARM_EMAIL_TO);
+}
+
 // GET /api/admin/smtp-status — whether e-mail is set up (never returns the password)
 app.get('/api/admin/smtp-status', requireAdmin, (req, res) => res.json(mailer.publicStatus()));
+
+// GET /api/admin/email-settings — everything the E-mail Setup page shows (never the password or tokens)
+app.get('/api/admin/email-settings', requireAdmin, (req, res) => {
+  res.json({ ...mailer.publicStatus(), alarm_email_to: alarmExtraRecipients().join(', ') });
+});
+
+// Opens a page in the computer's default browser (the server runs inside Electron). Google's sign-in is not
+// allowed inside embedded windows, so it must be a real browser. Only Google's sign-in address is ever opened.
+function openInBrowser(url) {
+  try {
+    const electron = require('electron');
+    if (electron && electron.shell && typeof electron.shell.openExternal === 'function') {
+      electron.shell.openExternal(url).catch(() => {});
+      return true;
+    }
+  } catch { /* not running inside Electron */ }
+  return false;
+}
+function openGoogleSignIn(url) {
+  return /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/.test(url) && openInBrowser(url);
+}
+
+// POST /api/admin/email-settings/open-help { page } — opens a fixed help page of the mail provider in the
+// browser of this computer. Only the pages in this list can ever be opened, never an address from the request.
+const HELP_PAGES = {
+  google_account:       'https://myaccount.google.com/',
+  google_app_passwords: 'https://myaccount.google.com/apppasswords',
+};
+app.post('/api/admin/email-settings/open-help', requireAdmin, localOnly, (req, res) => {
+  const url = Object.prototype.hasOwnProperty.call(HELP_PAGES, (req.body || {}).page) ? HELP_PAGES[req.body.page] : null;
+  if (!url) return res.status(400).json({ error: 'Unknown help page' });
+  res.json({ opened: openInBrowser(url), url });
+});
+
+// POST /api/admin/email-settings/google/start — "Connect Gmail". Only from the server computer itself,
+// because Google sends the browser back to this computer to finish.
+app.post('/api/admin/email-settings/google/start', requireAdmin, localOnly, async (req, res) => {
+  const g = mailer.getGoogle();
+  if (!g || !g.available()) return res.status(501).json({ error: 'Connect Gmail is not available in this version. Use an App Password below instead.' });
+  try {
+    const { url } = await g.begin();
+    const opened = openGoogleSignIn(url);
+    eventLog.info('google_connect_started', { by: req.admin && req.admin.username, opened });
+    res.json({ opened, url: opened ? undefined : url });
+  } catch (e) {
+    eventLog.error('google_connect_start_failed', { code: e.code || 'ERR' });
+    res.status(500).json({ error: 'Could not start the Google sign-in. Please try again.' });
+  }
+});
+
+// POST /api/admin/email-settings/google/disconnect — forget the Gmail connection (and remove the permission at Google)
+app.post('/api/admin/email-settings/google/disconnect', requireAdmin, async (req, res) => {
+  const g = mailer.getGoogle();
+  if (g) await g.disconnect();
+  eventLog.info('google_disconnected', { by: req.admin && req.admin.username });
+  res.json({ message: 'Gmail disconnected' });
+});
+
+// PUT /api/admin/email-settings { host, port, secure, user, pass, from, alarm_email_to }
+// pass left blank keeps the saved password; a blank host removes the saved settings (server.env is used again)
+app.put('/api/admin/email-settings', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  let extra = null;
+  if (b.alarm_email_to !== undefined) {
+    const t = String(b.alarm_email_to || '').trim();
+    const list = t ? mailer.strictRecipients(t) : [];
+    if (!list) return res.status(400).json({ error: `Alarm e-mail addresses: enter up to ${mailer.MAX_RECIPIENTS} valid addresses, separated by commas` });
+    extra = list.join(', ');
+  }
+  const r = mailer.saveInput(b);
+  if (r.error) return res.status(400).json({ error: r.error });
+  if (extra !== null) setSetting.run('alarm_email_to', extra);
+  eventLog.info('email_settings_saved', { by: req.admin && req.admin.username, cleared: !!r.cleared });
+  res.json({ message: r.cleared ? 'E-mail settings removed' : 'E-mail settings saved' });
+});
+
+// POST /api/admin/email-settings/test { to, host?, port?, secure?, user?, pass?, from? }
+// Sends a test message using the values on the form (or the saved settings when no host is given)
+app.post('/api/admin/email-settings/test', requireAdmin, async (req, res) => {
+  const b = req.body || {};
+  const to = mailer.strictRecipients(b.to);
+  if (!to || !to.length) return res.status(400).json({ error: 'Enter the e-mail address that should receive the test message' });
+  let config;
+  if (b.via === 'google') {
+    if (!mailer.publicStatus().google.connected || !mailer.isConfigured()) return res.status(400).json({ error: mailer.describeError({ code: 'SMTP_NOT_CONFIGURED' }) });
+  } else if (String(b.host || '').trim()) {
+    const v = mailer.validateInput(b);
+    if (v.error) return res.status(400).json({ error: v.error });
+    config = v.config;
+  } else if (!mailer.isConfigured()) {
+    return res.status(400).json({ error: mailer.describeError({ code: 'SMTP_NOT_CONFIGURED' }) });
+  }
+  try {
+    await mailer.sendMail({
+      to: to.join(','),
+      subject: 'Panic Alarm - test e-mail',
+      text: 'This is a test message from your Panic Alarm server. E-mail is working.',
+      config,
+    });
+    eventLog.info('email_test_sent', { recipients: to.length });
+    res.json({ message: `Test e-mail sent to ${to.join(', ')}. Check the inbox (and the spam folder).` });
+  } catch (e) {
+    eventLog.error('email_test_failed', { code: e.code || e.responseCode || 'ERR' });
+    res.status(502).json({ error: mailer.describeError(e, config) });
+  }
+});
 
 // POST /api/admin/logs/email { emails, hospital_code, from, to, tz } — the CSV is sent as an attachment (SMTP)
 app.post('/api/admin/logs/email', requireAdmin, async (req, res) => {
   const b = req.body || {};
-  const to = mailer.parseRecipients(b.emails);
-  if (!to.length) return res.status(400).json({ error: `Enter 1 to ${mailer.MAX_RECIPIENTS} valid e-mail addresses` });
-  if (!mailer.isConfigured()) return res.status(503).json({ error: 'E-mail (SMTP) is not configured on this server. See server.env.' });
+  const to = mailer.strictRecipients(b.emails);
+  if (!to || !to.length) return res.status(400).json({ error: `Enter 1 to ${mailer.MAX_RECIPIENTS} valid e-mail addresses, separated by commas` });
+  if (!mailer.isConfigured()) return res.status(503).json({ error: mailer.describeError({ code: 'SMTP_NOT_CONFIGURED' }) });
   const r = queryLogRows({ hospital: b.hospital_code, from: b.from, to: b.to, view: b.view, limit: 5000 });
   if (r.error) return res.status(400).json({ error: r.error });
   try {
@@ -794,7 +933,7 @@ app.post('/api/admin/logs/email', requireAdmin, async (req, res) => {
     res.json({ message: `Logs sent to ${to.length} recipient${to.length === 1 ? '' : 's'}` });
   } catch (e) {
     eventLog.error('log_export_email_failed', { code: e.code || e.responseCode || 'ERR' });
-    res.status(502).json({ error: 'Could not send the e-mail. Check the SMTP settings in server.env.' });
+    res.status(502).json({ error: mailer.describeError(e) });
   }
 });
 
@@ -819,16 +958,20 @@ app.delete('/api/admin/logs', requireAdmin, (req, res) => {
 
 // ── Settings ───────────────────────────────────────────────────
 
+// Never exposed or writable here: license data, signing secret and the e-mail password (use their own endpoints)
+const PROTECTED_SETTING = /^(jwt_secret|license_|reset_nonce|machine_fallback_id|smtp_)/;
+
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
   const allSettings = db.prepare('SELECT * FROM settings').all();
   const obj = {};
-  allSettings.forEach(r => { obj[r.key] = r.value; });
+  allSettings.forEach(r => { if (!PROTECTED_SETTING.test(r.key)) obj[r.key] = r.value; });
   res.json(obj);
 });
 
 app.post('/api/admin/settings', requireAdmin, (req, res) => {
   const { key, value } = req.body || {};
   if (!key) return res.status(400).json({ error: 'key required' });
+  if (PROTECTED_SETTING.test(String(key))) return res.status(403).json({ error: 'This setting cannot be changed here' });
   setSetting.run(key, String(value));
   res.json({ message: 'Setting saved' });
 });
@@ -1270,14 +1413,15 @@ function emitAlarmUpdated(alarmId) {
   try { io.to('admin').emit('alarm_updated', { alarmId }); } catch { /* best effort */ }
 }
 
-// Every alarm is e-mailed to the clinic's contact address (SMTP). Never blocks or fails the alarm itself.
+// Optional: an alarm is e-mailed to the clinic's contact address(es) only when that clinic has "E-mail every alarm"
+// ticked, plus to the extra alarm addresses (if any are set). Never blocks or fails the alarm itself.
 async function emailAlarm(alarmId) {
   if (!mailer.isConfigured()) return;
   try {
     const mail = buildAlarmEmail(alarmId);
     if (!mail) return;
-    const to = new Set(mailer.parseRecipients(mail.hospital && mail.hospital.email));
-    for (const e of mailer.parseRecipients(process.env.ALARM_EMAIL_TO)) to.add(e);
+    const to = new Set(mail.hospital && mail.hospital.email_logs ? mailer.parseRecipients(mail.hospital.email) : []);
+    for (const e of alarmExtraRecipients()) to.add(e);
     if (!to.size) return;
     await mailer.sendMail({ to: [...to].join(','), subject: mail.subject, text: mail.text, html: mail.html });
     eventLog.info('alarm_email_sent', { alarmId, recipients: to.size });
@@ -1616,6 +1760,7 @@ server.on('listening', () => {
   const bound = server.address();
   const actualPort = bound ? bound.port : PORT;
   eventLog.info('server_started', { port: actualPort, host: HOST, pid: process.pid });
+  monthlyReport.start();   // e-mails last month's report to clinics that have "E-mail monthly report" ticked
   // Write the actual port back to the environment and database so it is retained on all restarts
   process.env.PORT = String(actualPort);
   try {
