@@ -96,11 +96,13 @@ export default function TenantsScreen({ navigation, route }: Props) {
       setSelectedBuildingId(activeBuildingId);
     }
 
+    // The selected property is filtered in the query, so the server's 1,000-row cap applies per property
     const { data } = await supabase
       .from('tenants')
-      .select(`*, units(unit_number, bed_labels, rent_per_bed, monthly_maintenance, building_id, buildings(name, building_type, monthly_maintenance_charge))`)
+      .select(`*, units!inner(unit_number, bed_labels, rent_per_bed, monthly_maintenance, building_id, buildings(name, building_type, monthly_maintenance_charge))`)
       .eq('owner_id', ownerId)
       .eq('is_active', true)
+      .match(activeBuildingId ? { 'units.building_id': activeBuildingId } : {})
       .order('full_name');
 
     let enriched = (data ?? []).map((t: any) => ({
@@ -125,10 +127,12 @@ export default function TenantsScreen({ navigation, route }: Props) {
     const first = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
     const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     const nextFirst = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-01`;
+    // Filtered to the selected property through the resident's room, so a long id list is not sent
     const { data: payData } = await supabase
       .from('payments')
-      .select('tenant_id, amount_paid, advance_paid, outstanding')
+      .select('tenant_id, amount_paid, advance_paid, outstanding, tenants!inner(units!inner(building_id))')
       .eq('owner_id', ownerId)
+      .match(activeBuildingId ? { 'tenants.units.building_id': activeBuildingId } : {})
       .gte('payment_month', first)
       .lt('payment_month', nextFirst);
     const agg: Record<string, { paid: number; outstanding: number }> = {};

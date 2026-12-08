@@ -1157,6 +1157,34 @@ revoke all on function public.my_team_context() from public, anon;
 grant execute on function public.my_team_context() to authenticated;
 
 
+-- Outstanding screen: record count and unpaid total, worked out in the database so the app never has to
+-- download every unpaid payment. Runs as the caller, so row-level security still applies.
+-- p_from / p_to limit the payment month (p_to is exclusive); leave both null for all time.
+create or replace function public.outstanding_summary(
+  p_owner    uuid,
+  p_building uuid default null,
+  p_from     date default null,
+  p_to       date default null
+)
+returns table (record_count bigint, total numeric)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select count(*), coalesce(sum(p.outstanding), 0)
+    from public.payments p
+    join public.tenants  t on t.id = p.tenant_id
+    join public.units    u on u.id = t.unit_id
+   where p.owner_id = p_owner
+     and p.status <> 'Paid'
+     and (p_from     is null or p.payment_month >= p_from)
+     and (p_to       is null or p.payment_month <  p_to)
+     and (p_building is null or u.building_id = p_building);
+$$;
+revoke all on function public.outstanding_summary(uuid, uuid, date, date) from public, anon;
+grant execute on function public.outstanding_summary(uuid, uuid, date, date) to authenticated;
+
 -- ────────────────────────────────────────────────────────────
 -- Reload PostgREST schema cache
 -- ────────────────────────────────────────────────────────────

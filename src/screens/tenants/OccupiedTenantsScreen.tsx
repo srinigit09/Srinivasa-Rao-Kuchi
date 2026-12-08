@@ -37,7 +37,9 @@ interface BuildingSummary {
   building_type: BuildingType;
 }
 
-export default function OccupiedTenantsScreen({ navigation }: Props) {
+export default function OccupiedTenantsScreen({ navigation, route }: Props) {
+  // Opened from "Move Out / Vacate" on Home: the same resident list, but a tap starts the move-out
+  const isMoveOut = route.params?.mode === 'moveout';
   const { user, ownerId } = useAuth();
   const { selectedBuildingId: contextBuildingId, buildings: sharedBuildings } = useSelectedBuilding();
 
@@ -74,11 +76,13 @@ export default function OccupiedTenantsScreen({ navigation }: Props) {
       setSelectedBuildingId(blds[0].id);
     }
 
-    let query = supabase
+    // The selected property is filtered in the query, so the server's 1,000-row cap applies per property
+    const query = supabase
       .from('tenants')
-      .select('id, full_name, phone, move_in_date, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type))')
+      .select('id, full_name, phone, move_in_date, bed_number, units!inner(unit_number, bed_labels, building_id, buildings(name, building_type))')
       .eq('owner_id', ownerId)
       .eq('is_active', true)
+      .match(effectiveBuildingId ? { 'units.building_id': effectiveBuildingId } : {})
       .order('full_name');
 
     const { data } = await query;
@@ -137,7 +141,7 @@ export default function OccupiedTenantsScreen({ navigation }: Props) {
     <View style={styles.container}>
       <DropdownBackdrop visible={dropdownOpen} onPress={() => setDropdownOpen(false)} />
       <BlueBannerHeader
-        title="Record Payment"
+        title={isMoveOut ? 'Move Out / Vacate' : 'Record Payment'}
         subtitle={bannerSubtitle}
         onBack={() => navigation.goBack()}
       />
@@ -202,7 +206,9 @@ export default function OccupiedTenantsScreen({ navigation }: Props) {
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.card}
-            onPress={() => navigation.navigate('RecordPayment', { tenantId: item.id })}
+            onPress={() => (isMoveOut
+              ? navigation.navigate('MoveOut', { tenantId: item.id })
+              : navigation.navigate('RecordPayment', { tenantId: item.id }))}
           >
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>{item.full_name[0].toUpperCase()}</Text>
@@ -215,6 +221,15 @@ export default function OccupiedTenantsScreen({ navigation }: Props) {
               <Text style={styles.meta}>📞 {item.phone}</Text>
               <Text style={styles.meta}>{formatMoveIn(item.move_in_date)}</Text>
             </View>
+            {!isMoveOut && (
+              <TouchableOpacity
+                style={styles.historyBtn}
+                onPress={() => navigation.navigate('PaymentHistory', { tenantId: item.id })}
+              >
+                <Ionicons name="time-outline" size={14} color={COLORS.primary} />
+                <Text style={styles.historyText}>History</Text>
+              </TouchableOpacity>
+            )}
             <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
           </TouchableOpacity>
         )}
@@ -250,6 +265,11 @@ const styles = StyleSheet.create({
   avatarText: { fontSize: 18, fontWeight: '700', color: COLORS.primary },
   name: { fontSize: 15, fontWeight: '700', color: COLORS.text },
   meta: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
+  historyBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: COLORS.primaryLight, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8,
+  },
+  historyText: { color: COLORS.primary, fontSize: 12, fontWeight: '600' },
   empty: { alignItems: 'center', paddingTop: 80, gap: 8 },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text },
   emptyText: { fontSize: 14, color: COLORS.muted },

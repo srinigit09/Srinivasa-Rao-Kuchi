@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import LoadingState from '../../components/common/LoadingState';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -20,76 +20,110 @@ type Props = NativeStackScreenProps<AppStackParamList, 'Outstanding'>;
 
 interface OutstandingRow extends Payment {
   phone?: string;
-  _building_id?: string;
 }
 
+// The list loads this many records at a time as it is scrolled, so a large history never has to
+// come down in one go.
+const PAGE_SIZE = 20;
+const EMPTY_SUMMARY = { count: 0, total: 0 };
 
 export default function OutstandingScreen({ navigation, route }: Props) {
   const { user, ownerId, profile, team } = useAuth();
   const { buildingId, buildingName } = route.params ?? {};
   const [activeTab, setActiveTab] = useState<Tab>('thisMonth');
-  const [thisMonthPayments, setThisMonthPayments] = useState<OutstandingRow[]>([]);
-  const [allTimePayments, setAllTimePayments] = useState<OutstandingRow[]>([]);
+  const [rows, setRows] = useState<Record<Tab, OutstandingRow[]>>({ thisMonth: [], allTime: [] });
+  // Record count and unpaid total for the whole tab, not just the rows loaded so far
+  const [summary, setSummary] = useState<Record<Tab, { count: number; total: number }>>({ thisMonth: EMPTY_SUMMARY, allTime: EMPTY_SUMMARY });
+  // A page that came back full means there may be more to load
+  const [hasMore, setHasMore] = useState<Record<Tab, boolean>>({ thisMonth: false, allTime: false });
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // First day of this month and of the next, for the "This Month" tab
+  const monthRange = () => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    return {
+      from: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`,
+      to: `${next.getFullYear()}-${pad(next.getMonth() + 1)}-01`,
+    };
+  };
+
+  const mapPayments = (arr: any[]): OutstandingRow[] =>
+    arr.map((x: any) => ({
+      ...x,
+      tenant_name: x.tenants?.full_name,
+      unit_number: formatUnitBed(x.tenants?.units?.unit_number, x.tenants?.bed_number, x.tenants?.units?.buildings?.building_type, x.tenants?.units?.bed_labels),
+      building_name: x.tenants?.units?.buildings?.name,
+      building_type: x.tenants?.units?.buildings?.building_type,
+      phone: x.tenants?.phone,
+    }));
+
+  const PAGE_COLUMNS = '*, tenants!inner(full_name, phone, bed_number, units!inner(unit_number, bed_labels, building_id, buildings(name, building_type)))';
+
+  // One page of unpaid payments for a tab, narrowed to the property in the query itself
+  const fetchPage = useCallback(async (tab: Tab, from: number) => {
+    let q = supabase
+      .from('payments')
+      .select(PAGE_COLUMNS)
+      .eq('owner_id', ownerId)
+      .neq('status', 'Paid');
+    if (tab === 'thisMonth') {
+      const m = monthRange();
+      q = q.gte('payment_month', m.from).lt('payment_month', m.to);
+    }
+    if (buildingId) q = q.match({ 'tenants.units.building_id': buildingId });
+    const { data } = await q
+      .order('payment_month', { ascending: false })
+      .order('id')
+      .range(from, from + PAGE_SIZE - 1);
+    return mapPayments(data ?? []);
+  }, [ownerId, buildingId]);
+
+  // Record count and unpaid total for a whole tab, worked out in the database (see outstanding_summary)
+  const fetchSummary = useCallback(async (tab: Tab) => {
+    const m = tab === 'thisMonth' ? monthRange() : null;
+    const { data } = await supabase.rpc('outstanding_summary', {
+      p_owner: ownerId,
+      p_building: buildingId ?? null,
+      p_from: m?.from ?? null,
+      p_to: m?.to ?? null,
+    });
+    const r = Array.isArray(data) ? data[0] : data;
+    return { count: Number(r?.record_count ?? 0), total: Number(r?.total ?? 0) };
+  }, [ownerId, buildingId]);
 
   const load = useCallback(async () => {
     if (!user) return;
-    const now = new Date();
-    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const nextMonth = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`;
-
-    const [{ data: tm }, { data: at }] = await Promise.all([
-      supabase
-        .from('payments')
-        .select('*, tenants(full_name, phone, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
-        .eq('owner_id', ownerId)
-        .gte('payment_month', thisMonth)
-        .lt('payment_month', nextMonth)
-        .neq('status', 'Paid')
-        .order('payment_month', { ascending: false }),
-      supabase
-        .from('payments')
-        .select('*, tenants(full_name, phone, bed_number, units(unit_number, bed_labels, building_id, buildings(name, building_type)))')
-        .eq('owner_id', ownerId)
-        .neq('status', 'Paid')
-        .order('payment_month', { ascending: false }),
+    const [tm, at, tmSum, atSum] = await Promise.all([
+      fetchPage('thisMonth', 0), fetchPage('allTime', 0), fetchSummary('thisMonth'), fetchSummary('allTime'),
     ]);
-
-    const mapPayments = (arr: any[]): OutstandingRow[] =>
-      arr.map((x: any) => ({
-        ...x,
-        tenant_name: x.tenants?.full_name,
-        unit_number: formatUnitBed(x.tenants?.units?.unit_number, x.tenants?.bed_number, x.tenants?.units?.buildings?.building_type, x.tenants?.units?.bed_labels),
-        building_name: x.tenants?.units?.buildings?.name,
-        building_type: x.tenants?.units?.buildings?.building_type,
-        phone: x.tenants?.phone,
-        _building_id: x.tenants?.units?.building_id,
-      }));
-
-    let tmRows = mapPayments(tm ?? []);
-    let atRows = mapPayments(at ?? []);
-
-    if (buildingId) {
-      tmRows = tmRows.filter(r => r._building_id === buildingId);
-      atRows = atRows.filter(r => r._building_id === buildingId);
-    }
-
-    setThisMonthPayments(tmRows);
-    setAllTimePayments(atRows);
+    setRows({ thisMonth: tm, allTime: at });
+    setHasMore({ thisMonth: tm.length === PAGE_SIZE, allTime: at.length === PAGE_SIZE });
+    setSummary({ thisMonth: tmSum, allTime: atSum });
     setLoading(false);
-  }, [user, buildingId]);
+  }, [user, fetchPage, fetchSummary]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
-  const payments = activeTab === 'thisMonth' ? thisMonthPayments : allTimePayments;
-  const totalOutstanding = payments.reduce((s, p) => s + (p.outstanding ?? 0), 0);
+  const payments = rows[activeTab];
+  const { count: totalCount, total: totalOutstanding } = summary[activeTab];
+
+  const loadMore = async () => {
+    if (loading || loadingMore || !hasMore[activeTab]) return;
+    setLoadingMore(true);
+    const list = await fetchPage(activeTab, payments.length);
+    setRows(r => ({ ...r, [activeTab]: [...r[activeTab], ...list] }));
+    setHasMore(h => ({ ...h, [activeTab]: list.length === PAGE_SIZE }));
+    setLoadingMore(false);
+  };
 
   const bannerSubtitle = loading ? '' : buildingName
-    ? `${buildingName}  ·  ${formatCurrency(totalOutstanding)} unpaid · ${payments.length} record${payments.length !== 1 ? 's' : ''}`
-    : `${formatCurrency(totalOutstanding)} unpaid · ${payments.length} record${payments.length !== 1 ? 's' : ''}`;
+    ? `${buildingName}  ·  ${formatCurrency(totalOutstanding)} unpaid · ${totalCount} record${totalCount !== 1 ? 's' : ''}`
+    : `${formatCurrency(totalOutstanding)} unpaid · ${totalCount} record${totalCount !== 1 ? 's' : ''}`;
 
   const sendReminder = (item: OutstandingRow) => {
     if (!item.phone) return;
@@ -121,9 +155,9 @@ export default function OutstandingScreen({ navigation, route }: Props) {
           <Text style={[styles.tabText, activeTab === 'thisMonth' && styles.tabTextActive]}>
             This Month
           </Text>
-          {thisMonthPayments.length > 0 && (
+          {summary.thisMonth.count > 0 && (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>{thisMonthPayments.length}</Text>
+              <Text style={styles.badgeText}>{summary.thisMonth.count}</Text>
             </View>
           )}
         </TouchableOpacity>
@@ -134,9 +168,9 @@ export default function OutstandingScreen({ navigation, route }: Props) {
           <Text style={[styles.tabText, activeTab === 'allTime' && styles.tabTextActive]}>
             All Time
           </Text>
-          {allTimePayments.length > 0 && (
+          {summary.allTime.count > 0 && (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>{allTimePayments.length}</Text>
+              <Text style={styles.badgeText}>{summary.allTime.count}</Text>
             </View>
           )}
         </TouchableOpacity>
@@ -147,6 +181,9 @@ export default function OutstandingScreen({ navigation, route }: Props) {
         keyExtractor={p => p.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
         contentContainerStyle={styles.list}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.5}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color={COLORS.primary} style={{ marginVertical: 12 }} /> : null}
         ListEmptyComponent={loading ? <LoadingState /> : (
           <View style={styles.empty}>
             <Ionicons name="checkmark-circle-outline" size={48} color={COLORS.success} />

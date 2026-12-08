@@ -59,7 +59,6 @@ export type AuthStackParamList = {
 
 type MainTabParamList = {
   Dashboard: undefined;
-  Buildings: undefined;
   MaintenanceTab: undefined;
   Reports: undefined;
   AdminClients?: undefined;
@@ -68,6 +67,7 @@ type MainTabParamList = {
 
 export type AppStackParamList = {
   Tabs: undefined;
+  Buildings: undefined;
   Tenants: { preselectedBuildingId?: string } | undefined;
   AddEditBuilding: { buildingId?: string };
   BuildingDetail: { buildingId: string };
@@ -84,7 +84,7 @@ export type AppStackParamList = {
   Receipt: { paymentId: string };
   VacantUnits: { buildingId?: string; buildingName?: string };
   AllUnits: { buildingId?: string; buildingName?: string };
-  OccupiedTenants: { buildingId?: string; buildingName?: string };
+  OccupiedTenants: { buildingId?: string; buildingName?: string; mode?: 'moveout' };
   CollectedPayments: { buildingId?: string; buildingName?: string };
   Outstanding: { buildingId?: string; buildingName?: string };
   EditTenant: { tenantId: string };
@@ -115,7 +115,7 @@ const MainTabs = () => {
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
-        // Build every tab up front, so tapping Properties / Services / Reports / Settings shows the page
+        // Build every tab up front, so tapping Services / Reports / Settings shows the page
         // straight away instead of building it on the first tap.
         lazy: false,
         tabBarActiveTintColor: COLORS.primary,
@@ -125,7 +125,6 @@ const MainTabs = () => {
         tabBarIcon: ({ color, size }) => {
           const icons: Record<string, string> = {
             Dashboard: 'home-outline',
-            Buildings: 'business-outline',
             Tenants: 'people-outline',
             MaintenanceTab: 'construct-outline',
             Reports: 'bar-chart-outline',
@@ -137,7 +136,6 @@ const MainTabs = () => {
       })}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Home' }} />
-      <Tab.Screen name="Buildings" component={BuildingsScreen} options={{ title: 'Properties' }} />
       <Tab.Screen name="MaintenanceTab" component={MaintenanceScreen} options={{ title: 'Services' }} />
       {canViewRevenue && <Tab.Screen name="Reports" component={ReportsScreen} />}
       {isAdmin && (
@@ -192,6 +190,7 @@ const AppNavigator = () => (
     }}
   >
     <AppStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
+    <AppStack.Screen name="Buildings" component={BuildingsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="Tenants" component={TenantsScreen} options={{ headerShown: false }} />
     <AppStack.Screen name="AddEditBuilding" component={GuardedAddEditBuilding} options={{ title: 'Property / Society' }} />
     <AppStack.Screen name="BuildingDetail" component={BuildingDetailScreen} options={{ title: 'Property Details' }} />

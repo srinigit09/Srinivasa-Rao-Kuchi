@@ -15,7 +15,6 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { shouldShowExpiryReminder } from '../../lib/expiryReminder';
 import { COLORS, propertyWithType } from '../../constants';
 import { formatCurrency, showAlert } from '../../utils';
-import Card from '../../components/common/Card';
 import SubscriptionBanner from '../../components/common/SubscriptionBanner';
 import { SubscribeLink } from '../../components/common/SubscribeGuard';
 import { AppStackParamList } from '../../navigation/RootNavigator';
@@ -69,7 +68,7 @@ interface HomeCache {
 export default function DashboardScreen({ navigation }: Props) {
   const { user, profile, settings, signOut, ownerId } = useAuth();
   const { isReadOnly, showSubscribe, isWarning, daysLeft } = useSubscription();
-  const { canViewRevenue, canAddResidents, canRecordPayments, canManageProperty } = usePermissions();
+  const { canViewRevenue, canAddResidents, canRecordPayments, canManageProperty, canManageResidents } = usePermissions();
   // "Verify your mobile number" link: while the admin switch is on and this user has no verified number.
   const showVerifyPhone = settings.requirePhone && profile?.role !== 'admin' && !profile?.phone_number;
   const { selectedBuildingId, setSelectedBuildingId, buildings: sharedBuildings, setBuildings: setSharedBuildings } = useSelectedBuilding();
@@ -111,12 +110,20 @@ export default function DashboardScreen({ navigation }: Props) {
     if (!user) return;
     if (!silent && !hasLoadedRef.current) setLoading(true);
 
-    // Payments (every payment with its joins) are the slow part. Start them now, but do not wait for
-    // them before showing the cards under the banner.
+    // Payments are the slow part. Start them now, but do not wait for them before showing the cards
+    // under the banner. Only this month is asked for: the cards show nothing else, and an
+    // all-time list would hit the server's 1,000-row cap once there are enough payments.
+    const nowDate = new Date();
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const monthStart = `${nowDate.getFullYear()}-${pad2(nowDate.getMonth() + 1)}-01`;
+    const nextDate = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
+    const monthEnd = `${nextDate.getFullYear()}-${pad2(nextDate.getMonth() + 1)}-01`;
     const paymentsPromise = supabase
       .from('payments')
       .select('amount_paid, advance_paid, outstanding, status, payment_month, tenant_id, tenants(full_name, is_active, units(unit_number, building_id, buildings(name, id)))')
-      .eq('owner_id', ownerId);
+      .eq('owner_id', ownerId)
+      .gte('payment_month', monthStart)
+      .lt('payment_month', monthEnd);
 
     const [bldRes, unitRes, tenantRes, maintRes, noticeRes] = await Promise.all([
       supabase
@@ -303,6 +310,19 @@ export default function DashboardScreen({ navigation }: Props) {
 
   // Navigation helpers
   const buildingParam = { buildingId: selectedBuildingId, buildingName: selectedBuilding?.name };
+
+  // The shortcuts shown as tiles at the top of the page (Add Room/Flat only for people who manage the property)
+  const quickActions = [
+    { label: 'Properties', icon: 'business', onPress: () => navigation.navigate('Buildings' as any) },
+    ...(canManageProperty ? [{ label: 'Add Room / Flat', icon: 'bed', disabled: isReadOnly, onPress: () => navigation.navigate('AddEditUnit', { buildingId: selectedBuildingId || undefined }) }] : []),
+    { label: 'Residents', icon: 'people', onPress: () => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId }) },
+    { label: 'Add Resident', icon: 'person-add', disabled: isReadOnly || !canAddResidents, onPress: () => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId }) },
+    { label: 'Record Payment', icon: 'cash', disabled: isReadOnly || !canRecordPayments, onPress: () => navigation.navigate('OccupiedTenants', {}) },
+    { label: 'Payment Reminder', icon: 'notifications', disabled: !canViewRevenue, onPress: () => navigation.navigate('Outstanding', buildingParam) },
+    { label: 'Move Out / Vacate', icon: 'exit', disabled: isReadOnly || !canManageResidents, onPress: () => navigation.navigate('OccupiedTenants', { mode: 'moveout' }) },
+    { label: 'Notices', icon: 'megaphone', onPress: () => navigation.navigate('SocietyNotices' as any, buildingParam) },
+  ];
+
   const navToUnits    = () => navigation.navigate('AllUnits', buildingParam);
   const navToOccupied = () => navigation.navigate('OccupiedTenants', buildingParam);
 
@@ -386,17 +406,7 @@ export default function DashboardScreen({ navigation }: Props) {
         </View>
       </View>
 
-      {/* ── Quick Actions ── */}
-      <View style={styles.quickActionsPanel}>
-        <QuickActionBtn label="Residents" icon="people-outline" onPress={() => navigation.navigate('Tenants' as any, { preselectedBuildingId: selectedBuildingId })} />
-        {canManageProperty && (
-          <QuickActionBtn label="Add Room/Flat" icon="bed-outline" disabled={isReadOnly} onPress={() => navigation.navigate('AddEditUnit', { buildingId: selectedBuildingId || undefined })} />
-        )}
-        <QuickActionBtn label="Add Resident" icon="person-add-outline" disabled={isReadOnly || !canAddResidents} onPress={() => navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId })} />
-        <QuickActionBtn label="Record Payment" icon="cash-outline" disabled={isReadOnly || !canRecordPayments} onPress={() => navigation.navigate('OccupiedTenants', {})} />
-        <QuickActionBtn label="Notices" icon="megaphone-outline" onPress={() => navigation.navigate('SocietyNotices' as any, buildingParam)} />
-      </View>
-      {/* Validity ended: add / edit buttons above are switched off, the way to continue is right below them */}
+      {/* Validity ended: the add / edit buttons below are switched off, the way to continue is right here */}
       {isReadOnly && (
         <View style={styles.disabledNote}>
           <SubscribeLink light />
@@ -412,58 +422,73 @@ export default function DashboardScreen({ navigation }: Props) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
         contentContainerStyle={{ paddingBottom: 40 }}
       >
-        {/* ── Stat cards ── */}
-        <View style={styles.grid}>
-          <StatCard
-            label={loading ? 'Total' : isPGBuilding ? 'Total Beds' : 'Total Rooms / Flats'}
-            value={displayUnits}
-            icon="home-outline"
-            color="#7C3AED"
-            onPress={navToUnits}
-            loading={loading}
-          />
-          <StatCard
-            label={loading ? 'Occupied\n' : isPGBuilding ? 'Beds Occupied' : 'Occupied\n'}
-            value={Math.max(0, displayOccupied)}
-            icon="person-add"
-            color={COLORS.success}
-            onPress={navToOccupied}
-            loading={loading}
-          />
-          <StatCard
-            label={loading ? 'Vacant\n' : isPGBuilding ? 'Beds Vacant' : 'Vacant\n'}
-            value={Math.max(0, displayVacant)}
-            icon="key-outline"
-            color="#D97706"
-            onPress={() => { if (!isReadOnly && canAddResidents) navigation.navigate('AddNewTenant', { preselectedBuildingId: selectedBuildingId }); }}
-            disabled={isReadOnly || !canAddResidents}
-            loading={loading}
-          />
-          <StatCard
-            label="Notice Period"
-            value={noticePeriodTenants.length}
-            icon="time-outline"
-            color="#B45309"
-            onPress={() => navigation.navigate('NoticePeriodTenants' as any, buildingParam)}
-            loading={loading}
-          />
+        {/* ── Quick Actions — separate tiles, four to a row (two rows) ── */}
+        <Text style={styles.sectionTitle}>Quick Actions</Text>
+        <View style={styles.qaGrid}>
+          {chunk(quickActions, 4).map((row, i) => (
+            <View key={i} style={styles.qaRow}>
+              {row.map(a => <QuickActionBtn key={a.label} {...a} />)}
+              {/* an empty slot keeps a short last row the same tile width */}
+              {Array.from({ length: 4 - row.length }, (_, k) => <View key={`pad${k}`} style={{ flex: 1 }} />)}
+            </View>
+          ))}
+        </View>
+
+        {/* ── Overview — 2 x 2 coloured cards ── */}
+        <Text style={styles.sectionTitle}>Overview</Text>
+        <View style={styles.statGrid}>
+          <View style={styles.statRow}>
+            <StatCard
+              label={isPGBuilding ? 'Total Beds' : 'Total Rooms / Flats'}
+              value={displayUnits}
+              icon="home"
+              onPress={navToUnits}
+              loading={loading}
+            />
+            <StatCard
+              label={isPGBuilding ? 'Beds Occupied' : 'Occupied'}
+              value={Math.max(0, displayOccupied)}
+              icon="person"
+              onPress={navToOccupied}
+              loading={loading}
+            />
+          </View>
+          <View style={styles.statRow}>
+            <StatCard
+              label={isPGBuilding ? 'Beds Vacant' : 'Vacant'}
+              value={Math.max(0, displayVacant)}
+              icon="key"
+              onPress={() => navigation.navigate('VacantUnits', buildingParam)}
+              loading={loading}
+            />
+            <StatCard
+              label="Notice Period"
+              value={noticePeriodTenants.length}
+              icon="time"
+              onPress={() => navigation.navigate('NoticePeriodTenants' as any, buildingParam)}
+              loading={loading}
+            />
+          </View>
         </View>
 
         {/* ── Payment Summary of the Month ── */}
-        {canViewRevenue && <Card title="Payment Summary of the Month">
-          <View style={styles.row}>
-            <TouchableOpacity style={styles.colHalf} onPress={() => navigation.navigate('CollectedPayments', buildingParam)}>
-              <Text style={styles.amtLabel}>Received (Rent + Dues)</Text>
-              <Text style={[styles.amtValue, { color: COLORS.success }]}>{shownCollected == null ? '—' : formatCurrency(shownCollected)}</Text>
-              <Text style={styles.tapHint}>tap for details ›</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.colHalf, styles.borderLeft]} onPress={() => navigation.navigate('Outstanding', buildingParam)}>
-              <Text style={styles.amtLabel}>Outstanding</Text>
-              <Text style={[styles.amtValue, { color: '#D97706' }]}>{shownPending == null ? '—' : formatCurrency(shownPending)}</Text>
-              <Text style={styles.tapHint}>tap for details ›</Text>
-            </TouchableOpacity>
-          </View>
-        </Card>}
+        {canViewRevenue && (
+          <>
+            <Text style={styles.sectionTitle}>Payment Summary of the Month</Text>
+            <View style={styles.amtRow}>
+              <TouchableOpacity style={styles.amtCard} onPress={() => navigation.navigate('CollectedPayments', buildingParam)} activeOpacity={0.8}>
+                <Text style={styles.amtLabel}>Received (Rent + Dues)</Text>
+                <Text style={[styles.amtValue, { color: COLORS.success }]}>{shownCollected == null ? '—' : formatCurrency(shownCollected)}</Text>
+                <Text style={styles.tapHint}>Tap for details ›</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.amtCard} onPress={() => navigation.navigate('Outstanding', buildingParam)} activeOpacity={0.8}>
+                <Text style={styles.amtLabel}>Outstanding</Text>
+                <Text style={[styles.amtValue, { color: COLORS.warning }]}>{shownPending == null ? '—' : formatCurrency(shownPending)}</Text>
+                <Text style={styles.tapHint}>Tap for details ›</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
 
         {/* ── Service Requests Link Box ── */}
         <TouchableOpacity
@@ -471,14 +496,14 @@ export default function DashboardScreen({ navigation }: Props) {
           onPress={() => navigation.navigate('Maintenance' as any, buildingParam)}
           activeOpacity={0.8}
         >
-          <View style={[styles.serviceIconWrap, { backgroundColor: COLORS.primaryLight }]}>
+          <View style={styles.serviceIconWrap}>
             <Ionicons name="construct" size={20} color={COLORS.primary} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.serviceTitle}>Service Requests</Text>
             <Text style={styles.serviceCount}>{loading ? '—' : (data?.openMaintenanceCount ?? 0)} Pending / In Progress</Text>
           </View>
-          <Ionicons name="chevron-forward" size={16} color={COLORS.muted} />
+          <Ionicons name="chevron-forward" size={16} color={COLORS.primary} />
         </TouchableOpacity>
 
         {/* ── Bottom links ── */}
@@ -505,27 +530,30 @@ export default function DashboardScreen({ navigation }: Props) {
 
 // ── Sub-components ───────────────────────────────────────────────────────────
 
-const StatCard = ({ label, value, icon, color, onPress, loading, disabled }: any) => (
+const StatCard = ({ label, value, icon, onPress, loading, disabled }: any) => (
   <TouchableOpacity style={[styles.statCard, disabled && { opacity: 0.45 }]} onPress={onPress} activeOpacity={0.75} disabled={disabled}>
-    <Text style={[styles.statLabel, { color }]}>{label}</Text>
-    <View style={styles.statValueRow}>
+    <View style={styles.statIconWrap}>
+      <Ionicons name={icon} size={18} color={COLORS.primary} />
+    </View>
+    <View style={{ flex: 1 }}>
       {loading
         ? <View style={styles.statSkeleton} />
         : <Text style={styles.statValue}>{value}</Text>
       }
-      <View style={[styles.statIconWrap, { backgroundColor: color + '18' }]}>
-        <Ionicons name={icon} size={15} color={color} />
-      </View>
+      <Text style={styles.statLabel} numberOfLines={1}>{label}</Text>
     </View>
   </TouchableOpacity>
 );
 
+const chunk = <T,>(items: T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
+
 const QuickActionBtn = ({ label, icon, onPress, disabled }: any) => (
   <TouchableOpacity style={[styles.qaBtn, disabled && { opacity: 0.4 }]} onPress={onPress} activeOpacity={0.75} disabled={disabled}>
     <View style={styles.qaIconWrap}>
-      <Ionicons name={icon} size={18} color={COLORS.primaryDark} />
+      <Ionicons name={icon} size={22} color={COLORS.primary} />
     </View>
-    <Text style={styles.qaLabel} numberOfLines={1}>{label}</Text>
+    <Text style={styles.qaLabel} numberOfLines={2}>{label}</Text>
   </TouchableOpacity>
 );
 
@@ -642,32 +670,48 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     textDecorationLine: 'underline',
   },
-  quickActionsPanel: {
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  qaGrid: {
+    gap: 6,
+    marginBottom: 20,
+  },
+  qaRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.primaryDark,
-    paddingHorizontal: 14,
-    paddingBottom: 12,
+    gap: 3,
   },
   qaBtn: {
     flex: 1,
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 0,
+    borderRadius: 14,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   qaIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#fff',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
   qaLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
     textAlign: 'center',
+    minHeight: 30,
   },
   body: {
     flex: 1,
@@ -677,93 +721,98 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingHorizontal: 14,
   },
-  grid: {
+  statGrid: {
+    gap: 10,
+    marginBottom: 20,
+  },
+  statRow: {
     flexDirection: 'row',
     gap: 10,
-    marginBottom: 12,
   },
   statCard: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
     backgroundColor: COLORS.white,
-    borderRadius: 12,
-    padding: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  statLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  statValueRow: {
-    flexDirection: 'row',
+  statIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 6,
+    justifyContent: 'center',
   },
   statValue: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '800',
     color: COLORS.text,
   },
-  statSkeleton: {
-    height: 22,
-    width: 32,
-    backgroundColor: COLORS.border,
-    borderRadius: 4,
+  statLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.text,
+    marginTop: 1,
   },
-  statIconWrap: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
+  statSkeleton: {
+    height: 24,
+    width: 34,
+    backgroundColor: COLORS.border,
+    borderRadius: 6,
   },
   serviceBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
+    padding: 12,
+    backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.border,
-    gap: 10,
+    borderRadius: 14,
+    gap: 12,
   },
   serviceIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  serviceTitle: { fontSize: 13, fontWeight: '700', color: COLORS.text },
-  serviceCount: { fontSize: 11, color: COLORS.muted, marginTop: 1 },
-  row: {
+  serviceTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  serviceCount: { fontSize: 12, color: COLORS.muted, marginTop: 1 },
+  amtRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 10,
+    marginBottom: 20,
   },
-  colHalf: {
+  amtCard: {
     flex: 1,
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  borderLeft: {
-    borderLeftWidth: 1,
-    borderLeftColor: COLORS.border,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
   },
   amtLabel: {
-    fontSize: 11,
-    color: COLORS.muted,
+    fontSize: 12,
+    color: COLORS.text,
     fontWeight: '600',
   },
   amtValue: {
-    fontSize: 16,
+    fontSize: 20,
     fontWeight: '800',
-    marginTop: 4,
+    marginTop: 6,
   },
   tapHint: {
-    fontSize: 10,
+    fontSize: 11,
     color: COLORS.muted,
-    marginTop: 2,
+    marginTop: 4,
   },
 });
