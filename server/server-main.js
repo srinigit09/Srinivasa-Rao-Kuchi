@@ -737,6 +737,19 @@ function buildAppMenu() {
         { label: '⏻ Quit Application', click: stopWithConfirm },
       ],
     },
+    // Without an Edit menu, Cmd+C / Cmd+V / Cmd+A do not work in any window on macOS (e.g. pasting a Reset Code)
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
     {
       label: 'Server',
       submenu: [
@@ -1248,6 +1261,21 @@ async function attemptAutoLogin(username, password) {
   }
   return { ok: false, error: 'Server not ready' };
 }
+
+// Right-click Cut / Copy / Paste / Select All in every window (login, reset, admin), on Windows and macOS.
+// The login and reset windows have no menu bar, so this is the only mouse way to paste there.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('context-menu', (_ev, params) => {
+    if (!params.isEditable && !params.selectionText) return;
+    Menu.buildFromTemplate([
+      ...(params.isEditable ? [{ role: 'cut' }] : []),
+      { role: 'copy' },
+      ...(params.isEditable ? [{ role: 'paste' }] : []),
+      { type: 'separator' },
+      { role: 'selectAll' },
+    ]).popup();
+  });
+});
 
 app.whenReady().then(async () => {
   if (!gotLock) return;   // another instance owns the server — this one is quitting
