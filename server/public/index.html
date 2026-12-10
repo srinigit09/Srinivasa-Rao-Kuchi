@@ -1150,6 +1150,8 @@ function logout() {
 
 // ── Navigation ─────────────────────────────────────────────────
 async function showPage(page) {
+  const esHelp = document.getElementById('esHelp');
+  if (esHelp) esHelp.open = false;   // the E-mail Setup instructions never stay open on another page
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
   const el = document.getElementById('page-' + page);
@@ -1996,6 +1998,13 @@ function esForm() {
 }
 
 function initEmailSetup() {
+  // The Setup instructions close when any other button or link is clicked. They stay open for clicks inside the
+  // instructions (including the Google links), for typing in the form, and while another window (e.g. Gmail) is in use.
+  document.addEventListener('click', (e) => {
+    const help = document.getElementById('esHelp');
+    if (!help || !help.open || help.contains(e.target)) return;
+    if (e.target.closest && e.target.closest('a, button, .nav-link, [onclick]')) help.open = false;
+  }, true);
   document.getElementById('esPreset').addEventListener('change', (e) => esApplyPreset(e.target.value, true));
   document.getElementById('esPort').addEventListener('input', (e) => {
     if (e.target.value === '465') document.getElementById('esSecure').value = '1';
