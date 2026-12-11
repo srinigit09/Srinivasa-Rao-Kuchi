@@ -296,6 +296,9 @@ let isServerLoggedIn = false;
 function setServerLoggedIn(loggedIn) {
   if (isServerLoggedIn !== !!loggedIn) eventLog.info(loggedIn ? 'server_ready' : 'server_awaiting_admin_login');
   isServerLoggedIn = !!loggedIn;
+  // Once an admin has started the server it stays active across restarts / reboots / Windows updates with nobody
+  // signing in again (the clinic must be able to raise an alarm at any time). Only becoming active is saved.
+  if (isServerLoggedIn) { try { setSetting.run('server_active', '1'); } catch { /* best effort */ } }
   console.log(`[Server] Server ready state changed: ready = ${isServerLoggedIn}`);
   io.emit('server_state', {
     ready: isServerLoggedIn,
@@ -305,6 +308,14 @@ function setServerLoggedIn(loggedIn) {
 
 function getServerLoggedIn() {
   return isServerLoggedIn;
+}
+
+// After a restart: come back active by itself if an admin had started the server before. Returns true when restored.
+function restoreActiveState() {
+  if (readSetting('server_active') !== '1') return false;
+  eventLog.info('server_active_restored');
+  setServerLoggedIn(true);
+  return true;
 }
 
 // ── Middleware ─────────────────────────────────────────────────
@@ -1020,6 +1031,37 @@ app.get('/api/admin/network-info', requireAdmin, async (req, res) => {
   res.json(await getNetworkInfo());
 });
 
+// The tray app on the server computer attaches to a server running in the background. These two are read-only
+// and only answer requests from this computer; everything that changes something needs an admin token.
+app.get('/api/local/status', localOnly, (req, res) => res.json({
+  ready: isServerLoggedIn,
+  host: HOST,
+  port: currentBoundPort(),
+  localHost: getLocalHost(),
+  ips: getListeningIPs(),
+  clientUrlNotice: getClientUrlNotice(),
+  ipWait: getIpWaitInfo(),
+}));
+app.get('/api/local/network-info', localOnly, async (req, res) => res.json(await getNetworkInfo()));
+// The tray menu's own actions (the same ones it offers without a password when it runs inside the server):
+// the answer to "the server is waiting for its IP", and "all clients were updated" for the address-change notice.
+app.post('/api/local/ip-wait', localOnly, async (req, res) => {
+  const r = await ipWaitAction(String((req.body || {}).action || ''), (req.body || {}).ip);
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  res.json({ ok: true, urlChanged: !!r.urlChanged, newUrl: r.newUrl, oldUrl: r.oldUrl });
+});
+app.post('/api/local/client-url-notice/dismiss', localOnly, (req, res) => {
+  clearClientUrlNotice();
+  eventLog.info('client_url_notice_dismissed', { by: 'tray' });
+  res.json({ ok: true });
+});
+
+// POST /api/admin/server-active — the admin signed in at the tray: the server is active (and stays so after restarts)
+app.post('/api/admin/server-active', requireAdmin, (req, res) => {
+  setServerLoggedIn(true);
+  res.json({ ok: true });
+});
+
 // The notice stays until the admin confirms every client was updated
 app.post('/api/admin/client-url-notice/dismiss', requireAdmin, (req, res) => {
   clearClientUrlNotice();
@@ -1277,6 +1319,7 @@ app.post('/api/admin/network-settings', requireAdmin, async (req, res) => {
       (r.urlChanged ? ` IMPORTANT: the server address changes from ${r.oldUrl} to ${r.newUrl}. Running clients are told the new address automatically; any that are not running or cannot follow must be updated by hand.` : ''),
     host: r.host,
     port: r.port,
+    live: !!r.live,
     restartRequired: false,
     urlChanged: r.urlChanged,
     oldUrl: r.oldUrl,
@@ -1827,7 +1870,7 @@ process.on('SIGTERM', () => { eventLog.info('server_stopped', { signal: 'SIGTERM
 
 // Export the http server and helpers so server-main.js can interact with them.
 module.exports = {
-  server, app, io, testPortAvailability, findAvailablePort, savePortSetting, setServerLoggedIn, getServerLoggedIn,
+  server, app, io, testPortAvailability, findAvailablePort, savePortSetting, setServerLoggedIn, getServerLoggedIn, restoreActiveState,
   getNetworkInfo, applyNetworkConfig, getListeningIPs, getLocalHost, refreshUsableIPs,
   getClientUrlNotice, clearClientUrlNotice, getIpWaitInfo, ipWaitAction,
 };
