@@ -174,6 +174,9 @@ body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background
 .btn-del:hover  { background: #dc2626; color: #fff; }
 .btn-back { background: none; border: 1px solid #e2e8f0; color: #64748b; }
 .btn-back:hover { background: #f1f5f9; }
+.email-setup-note { margin-top: 6px; padding: 8px 10px; font-size: 12px; border-radius: 7px; background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.email-setup-note a { color: #1d4ed8; font-weight: 600; }
+
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { padding: 4px 10px; font-size: 12px; border-radius: 14px; border: 1.5px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; cursor: pointer; font-weight: 500; }
 .chip.on { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
@@ -427,13 +430,19 @@ tr:hover td { background: #f8fafc; }
             <div class="fg"><label>System Limit</label><input type="number" id="cLimit" value="100" min="1" max="10000"></div>
             <div class="fg">
               <label>Location</label>
-              <select id="cLocation">
-                <option value="">None</option>
-              </select>
+              <input type="text" id="cLocation" list="locationOptions" maxlength="100" placeholder="Pick an existing one or type a new one" autocomplete="off">
+              <datalist id="locationOptions"></datalist>
             </div>
           </div>
           <div class="form-grid" style="margin-top:14px">
-            <div class="fg"><label>Contact Email(s)</label><input type="text" id="cEmail" placeholder="admin@clinic.com, manager@clinic.com"></div>
+            <div class="fg">
+              <label>Contact Email(s)</label>
+              <input type="text" id="cEmail" placeholder="admin@clinic.com, manager@clinic.com">
+              <div class="email-setup-note" id="cEmailNote" style="display:none">
+                ⚠️ E-mail is not set up yet, so nothing will be sent to this address.
+                <a href="#" onclick="showPage('emailSetup');return false">Open E-mail Setup</a>
+              </div>
+            </div>
             <div class="fg">
               <label>Automatic E-mail (optional)</label>
               <div class="checkbox-row"><input type="checkbox" id="cEmailLogs"> E-mail every alarm</div>
@@ -892,9 +901,16 @@ tr:hover td { background: #f8fafc; }
       <div class="fg"><label>System Limit</label><input type="number" id="ecLimit" min="1"></div>
       <div class="fg" style="grid-column:1/-1">
         <label>Location</label>
-        <select id="ecLocation"><option value="">None</option></select>
+        <input type="text" id="ecLocation" list="locationOptions" maxlength="100" placeholder="Pick an existing one or type a new one" autocomplete="off">
       </div>
-      <div class="fg" style="grid-column:1/-1"><label>Contact Email(s) — up to 5, comma separated</label><input type="text" id="ecEmail" placeholder="admin@clinic.com, manager@clinic.com"></div>
+      <div class="fg" style="grid-column:1/-1">
+        <label>Contact Email(s) — up to 5, comma separated</label>
+        <input type="text" id="ecEmail" placeholder="admin@clinic.com, manager@clinic.com">
+        <div class="email-setup-note" id="ecEmailNote" style="display:none">
+          ⚠️ E-mail is not set up yet, so nothing will be sent to this address.
+          <a href="#" onclick="closeModal('editClientModal');showPage('emailSetup');return false">Open E-mail Setup</a>
+        </div>
+      </div>
       <div class="fg" style="grid-column:1/-1">
         <label>Automatic E-mail (optional)</label>
         <div style="display:flex;gap:24px;margin-top:4px">
@@ -1160,7 +1176,7 @@ async function showPage(page) {
   if (nav) nav.classList.add('active');
 
   if (page === 'dashboard')   loadDashboard();
-  if (page === 'clients')     loadLocationDropdown('cLocation', null);
+  if (page === 'clients')     { loadLocationDropdown(null); showEmailSetupNote('cEmailNote'); }
   if (page === 'clientList')  loadClients();
   if (page === 'clientUsers') { loadClientUsers(); loadDeptDropdown('uDept', currentHospitalCode); }
   if (page === 'departments') loadLocationsPage();
@@ -1317,27 +1333,35 @@ function initAddClient() {
     document.getElementById('cEmailLogs').checked = false;
     document.getElementById('cEmailReports').checked = false;
     document.getElementById('cLocation').value = '';
+    loadLocationDropdown(null);   // a location typed above is now saved; offer it next time
   });
 }
 
-// Load locations (type=location) into a select
-async function loadLocationDropdown(selectId, hospitalCode) {
-  const sel = document.getElementById(selectId);
-  if (!sel) return;
-  const cur = sel.value;
-  sel.innerHTML = '<option value="">None</option>';
+// Fill the shared location suggestions (datalist) used by the Add / Edit Client Location fields.
+// The admin can pick a saved location or simply type a new one; the server saves new ones automatically.
+async function loadLocationDropdown(hospitalCode) {
+  const list = document.getElementById('locationOptions');
+  if (!list) return;
   const url = hospitalCode
-    ? `/api/admin/locations?hospital_code=${hospitalCode}`
+    ? `/api/admin/locations?hospital_code=${encodeURIComponent(hospitalCode)}`
     : '/api/admin/locations';
   const locs = await api('GET', url);
+  list.innerHTML = '';
   if (Array.isArray(locs)) {
-    locs.forEach(d => {
+    [...new Set(locs.map(d => d.name))].forEach(name => {
       const o = document.createElement('option');
-      o.value = d.name; o.textContent = d.name;
-      if (d.name === cur) o.selected = true;
-      sel.appendChild(o);
+      o.value = name;
+      list.appendChild(o);
     });
   }
+}
+
+// Show a warning under a Contact Email field when the e-mail sender has not been set up yet
+async function showEmailSetupNote(noteId) {
+  const note = document.getElementById(noteId);
+  if (!note) return;
+  const st = await api('GET', '/api/admin/smtp-status');
+  note.style.display = st && st.configured === false ? 'block' : 'none';
 }
 
 // ── List Clients ───────────────────────────────────────────────
@@ -1381,10 +1405,10 @@ async function openEditClient(id) {
   document.getElementById('ecEmail').value = c.email || '';
   document.getElementById('ecEmailLogs').checked    = !!c.email_logs;
   document.getElementById('ecEmailReports').checked = !!c.email_reports;
-  // Load location dropdown scoped to this clinic, then set current value
-  await loadLocationDropdown('ecLocation', c.hospital_code);
   document.getElementById('ecLocation').value = c.location || '';
   document.getElementById('editClientModal').classList.add('open');
+  loadLocationDropdown(c.hospital_code);
+  showEmailSetupNote('ecEmailNote');
 }
 
 function initSaveClient() {
@@ -1613,7 +1637,7 @@ function initDepartments() {
     flash('✅ Location added: ' + name + ' (auto-set on client if none was set)', true);
     document.getElementById('dName').value = '';
     loadDepts();
-    loadLocationDropdown('cLocation', null);
+    loadLocationDropdown(null);
     if (document.getElementById('page-clientList').classList.contains('active')) loadClients();
   });
 

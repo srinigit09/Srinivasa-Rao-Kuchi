@@ -346,6 +346,8 @@ module.exports = {
   createDepartment:    db.prepare('INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, ?)'),
   updateDepartment:    db.prepare('UPDATE departments SET name = ? WHERE id = ?'),
   deleteDepartment:    db.prepare('UPDATE departments SET active = 0 WHERE id = ?'),
+  // Create a location if it does not exist for the clinic (re-activates a deleted one)
+  ensureLocation:      db.prepare("INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, 'location') ON CONFLICT(hospital_code, name, type) DO UPDATE SET active = 1"),
 
   // Settings
   getSetting:          db.prepare('SELECT value FROM settings WHERE key=?'),

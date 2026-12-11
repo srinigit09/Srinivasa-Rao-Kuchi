@@ -54,7 +54,7 @@ const {
   acknowledgeAlarm, markNoResponse, setAlarmDelivered, settleStaleAlarms,
   deleteLogById, hideLogDash, hideLogLogs, hideAllDash, hideAllLogs,
   getSetting, setSetting,
-  listLocations, listLocationsByHospital,
+  listLocations, listLocationsByHospital, ensureLocation,
   listDeptBlocks, listDeptBlocksByHospital,
   listDepartments, listDepartmentsByHospital, findDepartmentById, createDepartment, updateDepartment, deleteDepartment,
 } = require('./db');
@@ -557,6 +557,14 @@ function cleanClinicEmail(v) {
   return { value: list.join(', ') };
 }
 
+// Location typed on the client form: blank = none, otherwise trimmed text up to 100 characters
+function cleanLocation(v) {
+  const text = String(v == null ? '' : v).trim();
+  if (!text) return { value: null };
+  if (text.length > 100) return { error: 'Location must be 100 characters or fewer' };
+  return { value: text };
+}
+
 // POST /api/admin/clients  { client_name, hospital_code, system_limit, email, email_logs, email_reports, location }
 // email_logs = e-mail every alarm to the clinic address(es); email_reports = e-mail the monthly report to them
 app.post('/api/admin/clients', requireAdmin, (req, res) => {
@@ -567,11 +575,16 @@ app.post('/api/admin/clients', requireAdmin, (req, res) => {
   if (!limit) return res.status(400).json({ error: 'System Limit must be a whole number from 1 to 10000' });
   const mail = cleanClinicEmail(email);
   if (mail.error) return res.status(400).json({ error: mail.error });
+  const loc = cleanLocation(location);
+  if (loc.error) return res.status(400).json({ error: loc.error });
   try {
+    const code = hospital_code.trim().toUpperCase();
     const r = createClient.run(
-      client_name.trim(), hospital_code.trim().toUpperCase(), limit,
-      mail.value, email_logs ? 1 : 0, email_reports ? 1 : 0, location || null
+      client_name.trim(), code, limit,
+      mail.value, email_logs ? 1 : 0, email_reports ? 1 : 0, loc.value
     );
+    // A new location typed here is saved to the Locations list too
+    if (loc.value) ensureLocation.run(code, loc.value);
     res.status(201).json({ id: r.lastInsertRowid, message: 'Client created' });
   } catch (e) {
     if (e.message.includes('UNIQUE'))
@@ -589,16 +602,20 @@ app.put('/api/admin/clients/:id', requireAdmin, (req, res) => {
   if (!limit) return res.status(400).json({ error: 'System Limit must be a whole number from 1 to 10000' });
   const mail = email !== undefined ? cleanClinicEmail(email) : { value: c.email };
   if (mail.error) return res.status(400).json({ error: mail.error });
+  const loc = location !== undefined ? cleanLocation(location) : { value: c.location };
+  if (loc.error) return res.status(400).json({ error: loc.error });
+  const code = (hospital_code || c.hospital_code).toUpperCase();
   updateClient.run(
     client_name  || c.client_name,
-    (hospital_code || c.hospital_code).toUpperCase(),
+    code,
     limit,
     mail.value,
     email_logs    !== undefined ? (email_logs ? 1 : 0)   : c.email_logs,
     email_reports !== undefined ? (email_reports ? 1 : 0): c.email_reports,
-    location      !== undefined ? (location || null)     : c.location,
+    loc.value,
     req.params.id
   );
+  if (location !== undefined && loc.value) ensureLocation.run(code, loc.value);
   res.json({ message: 'Client updated' });
 });
 
