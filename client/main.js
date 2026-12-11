@@ -558,6 +558,14 @@ function getBuildStamp() {
 }
 const MY_BUILD_STAMP = getBuildStamp();
 
+// Launches made by the system itself (Run key, Startup shortcut, watchdog) carry one of these flags
+const AUTOSTART_FLAGS = ['--autostart', '--watchdog'];
+const isAutomaticLaunch = (argv) => Array.isArray(argv) && argv.some(a => AUTOSTART_FLAGS.includes(a));
+const PROCESS_STARTED_AT = Date.now();
+// Nobody is sitting at the computer right after boot / logon: no question may ever wait for an answer then.
+// Flag = launched by the system (new installs). Uptime = same situation for entries written by older installs.
+const isUnattendedLaunch = () => isAutomaticLaunch(process.argv) || require('os').uptime() < 600;
+
 const gotLock = app.requestSingleInstanceLock({ buildStamp: MY_BUILD_STAMP });
 if (!gotLock) {
   // Another instance is already running — quit this one immediately.
@@ -575,6 +583,10 @@ app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
     app.quit();
     return;
   }
+
+  // A duplicate start by the system (Run key + Startup shortcut + watchdog all fire at boot / logon) must never
+  // open a window; neither may one that arrives while this copy is still starting up.
+  if (isAutomaticLaunch(_argv) || Date.now() - PROCESS_STARTED_AT < 60000) return;
 
   const config = loadConfig();
   if (!config || !config.token) {
@@ -1131,6 +1143,8 @@ ipcMain.handle('set-alert-solid', (_, solid) => {
 function setAutoLaunch(enabled) {
   app.setLoginItemSettings({
     openAtLogin : enabled,
+    args        : enabled ? ['--autostart'] : [],   // marks a start made by the system (no person present)
+
     // openAsHidden intentionally omitted — it triggers macOS "added to login items" popup
   });
 }
@@ -1252,7 +1266,9 @@ app.whenReady().then(() => {
   // Every (re)install / upgrade: if a registration from a previous install exists, the user chooses
   // to keep it (the client reconnects by itself) or start fresh (register again).
   const freshInstallLaunch = isFreshInstall();   // true only on the first launch after an install / upgrade
-  if (freshInstallLaunch && loadConfig()) {
+  // Only a person starting the app is asked. A start by the system (reboot, shutdown/restart, Windows update,
+  // watchdog) keeps the registration so the alarm button is back by itself with no one to click anything.
+  if (freshInstallLaunch && loadConfig() && !isUnattendedLaunch()) {
     const choice = dialog.showMessageBoxSync({
       type: 'question',
       title: 'Panic Alarm Client — Existing registration found',
@@ -1277,7 +1293,7 @@ app.whenReady().then(() => {
       createSetupWindow();
       watchForRegistrationByAnotherUser();
     }
-    if (freshInstallLaunch) {
+    if (freshInstallLaunch && !isUnattendedLaunch()) {
       dialog.showMessageBox({
         type: 'info',
         title: 'Panic Alarm Client',

@@ -27,4 +27,5 @@ On Error GoTo 0
 
 ' resources\watchdog.vbs  ->  <install dir>\PanicAlarmClient.exe
 exePath = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName)) & "\" & EXE_NAME
-If fso.FileExists(exePath) Then sh.Run """" & exePath & """", 1, False
+' --watchdog: started by the system, no person present - the app must not ask anything
+If fso.FileExists(exePath) Then sh.Run """" & exePath & """ --watchdog", 1, False

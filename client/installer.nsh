@@ -38,11 +38,12 @@
   ; Start the client automatically for EVERY user who logs in (machine-wide Run key),
   ; not only for the user who ran the installer.
   SetRegView 64
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "PanicAlarmClient" '"$INSTDIR\PanicAlarmClient.exe"'
+  ; --autostart tells the app this start was made by Windows (no person present): it must never ask a question
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "PanicAlarmClient" '"$INSTDIR\PanicAlarmClient.exe" --autostart'
 
   ; Second, independent all-users autostart: a shortcut in the all-users Startup folder runs at every
   ; user's logon. If both fire, the app's single-instance lock quits the duplicate.
-  CreateShortCut "$SMSTARTUP\Panic Alarm Client.lnk" "$INSTDIR\PanicAlarmClient.exe"
+  CreateShortCut "$SMSTARTUP\Panic Alarm Client.lnk" "$INSTDIR\PanicAlarmClient.exe" "--autostart"
 
   ; Watchdog: every minute, for whichever user is logged in, restart PanicAlarmClient if it is not running
   ; (crash / killed). Not restarted after a deliberate, confirmed Quit.

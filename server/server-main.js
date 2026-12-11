@@ -79,9 +79,11 @@ function getSharedDataDir() {
         fs.chmodSync(dir, 0o777);
       }
     } catch (e) { console.warn('[Server] Could not open shared data folder to all users:', e.message); }
-    const probe = path.join(dir, '.perm_test');
+    // Unique per process: at boot the Run key and the watchdog can start two copies at the same moment, and a shared
+    // probe name made one copy delete the other's file -> "not writable" -> wrong (empty) data folder -> fresh-install prompt.
+    const probe = path.join(dir, `.perm_test_${process.pid}`);
     fs.writeFileSync(probe, '1');
-    fs.unlinkSync(probe);
+    try { fs.unlinkSync(probe); } catch { /* removed already - the write above proved the folder is writable */ }
     return dir;
   } catch (e) {
     console.warn('[Server] Shared data folder not writable, using per-user folder:', e.message);
@@ -122,7 +124,15 @@ function getBuildStamp() {
 const MY_BUILD_STAMP = getBuildStamp();
 const gotLock = app.requestSingleInstanceLock({ buildStamp: MY_BUILD_STAMP });
 if (!gotLock) app.quit();
-app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
+// Launches made by the system itself (Run key, login item, watchdog) carry one of these flags
+const AUTOSTART_FLAGS = ['--autostart', '--watchdog'];
+const isAutomaticLaunch = (argv) => Array.isArray(argv) && argv.some(a => AUTOSTART_FLAGS.includes(a));
+const PROCESS_STARTED_AT = Date.now();
+// Nobody is sitting at the computer right after boot / logon: no question may ever wait for an answer then.
+// Flag = launched by the system (new installs). Uptime = same situation for entries written by older installs.
+const isUnattendedLaunch = () => isAutomaticLaunch(process.argv) || os.uptime() < 600;
+
+app.on('second-instance', (_event, argv, _cwd, additionalData) => {
   const otherStamp = additionalData && additionalData.buildStamp;
   if (otherStamp && otherStamp !== MY_BUILD_STAMP) {
     console.log('[Server] Newer build detected — restarting');
@@ -130,11 +140,17 @@ app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
     app.quit();
     return;
   }
+  // A duplicate start by the system (several autostart entries + watchdog all fire at boot / logon) must never
+  // open a window: only a person deliberately launching the app again gets the Admin Login.
+  if (isAutomaticLaunch(argv)) return;
+  // Older installs start the app without a flag from several places at once: a duplicate that arrives while this copy
+  // is still starting (or right after boot) is not a person.
+  if (!startupDone || Date.now() - PROCESS_STARTED_AT < 60000) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show(); mainWindow.focus();
   } else if (loginWindow && !loginWindow.isDestroyed()) {
     loginWindow.show(); loginWindow.focus();
-  } else if (app.isReady()) {
+  } else if (app.isReady() && startupDone) {
     createLoginWindow();   // the Admin UI always needs admin credentials
   }
 });
@@ -223,6 +239,7 @@ function setAutoLaunch(enabled) {
   try {
     app.setLoginItemSettings({
       openAtLogin: enabled,
+      args: enabled ? ['--autostart'] : [],   // lets a duplicate autostart be told apart from a person opening the app
     });
   } catch {}
 }
@@ -404,6 +421,9 @@ global.__onServerPortError = (busyPort, err) => {
   portBusy = true;
   const handle = async () => {
     if (await isPanicAlarmServerOn(busyPort)) return enterStandby(busyPort);
+    // Started by the system: no one is there to answer. The port is often still held by the previous run for a few
+    // seconds (reboot / update / crash restart), so keep trying silently instead of waiting on a dialog.
+    if (isUnattendedLaunch()) return enterStandby(busyPort);
     promptPortUnavailable(busyPort);
   };
   if (!app.isReady()) {
@@ -574,10 +594,12 @@ function startEmbeddedServer() {
     }
 
     // Every (re)install / upgrade: if data from a previous install exists, the user chooses keep or start fresh.
+    // The question is only ever asked when a person starts the app. A start by the system (reboot, shutdown/restart,
+    // Windows update, watchdog) must never wait for an answer - the alarm system has to be up by itself - so it keeps the data.
     freshInstallLaunch = isFreshInstall();
     if (freshInstallLaunch) {
       const dbFile = path.resolve(process.env.DB_PATH);
-      if (fs.existsSync(dbFile) && chooseKeepOrFresh() === 'fresh') {
+      if (fs.existsSync(dbFile) && !isUnattendedLaunch() && chooseKeepOrFresh() === 'fresh') {
         resetDatabaseKeepingLicense(dbFile);
       } else {
         console.log('[Server] New install: keeping existing data');
@@ -1310,6 +1332,8 @@ app.whenReady().then(async () => {
       detail: startupFailure,
       buttons: ['OK'], noLink: true,
     });
+  } else if (freshInstallLaunch && isUnattendedLaunch()) {
+    console.log('[Server] First start after install was made by the system - no popup');
   } else if (freshInstallLaunch && httpServerInstance && httpServerInstance.listening) {
     dialog.showMessageBox({
       type: 'info',

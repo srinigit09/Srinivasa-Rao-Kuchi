@@ -38,7 +38,8 @@
 
   ; Start the server automatically for EVERY user who logs in (machine-wide Run key).
   SetRegView 64
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "PanicAlarmServer" '"$INSTDIR\PanicAlarmServer.exe"'
+  ; --autostart tells the app this start was made by Windows (no person present): it must never ask a question
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "PanicAlarmServer" '"$INSTDIR\PanicAlarmServer.exe" --autostart'
 
   ; Watchdog: every minute, for whichever user is logged in, restart PanicAlarmServer if it is not running
   ; (crash / killed). Not restarted after a deliberate, confirmed Quit.
