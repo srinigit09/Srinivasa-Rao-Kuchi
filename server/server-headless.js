@@ -47,29 +47,32 @@ process.on('unhandledRejection', (reason) => {
 process.on('exit', () => shared.clearRuntime());
 
 function leave(code, event) {
-  eventLog.info(event, { code });
+  if (event) eventLog.info(event, { code });
   process.exit(code);
 }
 
-if (shared.isDeliberatelyStopped()) leave(EXIT_STOPPED, 'core_not_started_deliberately_stopped');
+// The scheduled task checks every minute: while an admin's stop is in force this must stay silent (no log line per minute)
+if (shared.isDeliberatelyStopped()) leave(EXIT_STOPPED);
 
 // A new installation (first start after an install / upgrade) with existing data: a person at the tray app decides
 // between keeping the data and starting fresh, and that must happen while nothing has the database open.
-// Nobody starting the tray app within a short time (silent / remote install, reboot) means the data is kept at once;
-// while somebody is answering the question the server waits for the answer.
+// - silent install, or the installation is older than a few minutes (the computer restarted since): keep the data at once
+// - interactive install: wait for the tray app of the person who just finished the installer
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const TRAY_APPEARS_WITHIN_MS = 45 * 1000;
+const WIZARD_GRACE_MS = 3 * 60 * 1000;     // time for the installing person to reach the Finish button
+const DECISION_MAX_MS = 30 * 60 * 1000;    // never wait longer than this for an answer
 async function waitForInstallDecision() {
   const stamp = shared.getBuildStamp(process.execPath, path.join(path.dirname(process.execPath), 'resources'));
   if (!stamp || shared.isInstallSeen(stamp)) return;
   const dbFile = process.env.DB_PATH || path.join(DATA, 'data', 'panic_alarm.db');
-  if (fs.existsSync(dbFile)) {
-    eventLog.info('core_waiting_install_decision');
+  if (fs.existsSync(dbFile) && !shared.takeSkipDecision()) {
+    const installedAt = shared.installTimeOf(stamp);
+    const graceEnds = installedAt ? installedAt + WIZARD_GRACE_MS : 0;
     const startedWaiting = Date.now();
+    if (graceEnds > Date.now() || shared.isDecisionPending()) eventLog.info('core_waiting_install_decision');
     while (!shared.isInstallSeen(stamp)) {
-      const waited = Date.now() - startedWaiting;
-      if (waited >= TRAY_APPEARS_WITHIN_MS && !shared.isDecisionPending()) break;   // nobody is answering
-      if (waited >= 20 * 60 * 1000) break;                                          // never wait for ever
+      if (Date.now() - startedWaiting >= DECISION_MAX_MS) break;
+      if (Date.now() > graceEnds && !shared.isDecisionPending()) break;   // nobody is answering: keep the data
       await sleep(2000);
     }
     if (!shared.isInstallSeen(stamp)) eventLog.info('core_install_decision_default_keep');
@@ -95,7 +98,7 @@ global.__onServerPortError = (busyPort) => {
 
 (async () => {
   await waitForInstallDecision();
-  if (shared.isDeliberatelyStopped()) leave(EXIT_STOPPED, 'core_not_started_deliberately_stopped');
+  if (shared.isDeliberatelyStopped()) leave(EXIT_STOPPED);
 
   if (process.env.PORT) process.env.PORT = String(parseInt(process.env.PORT, 10) || 0);
   if (!process.env.HOST) process.env.HOST = '0.0.0.0';

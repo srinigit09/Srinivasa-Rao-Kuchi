@@ -173,6 +173,12 @@ let serverModule       = null;
 let networkWindow      = null;
 let startupDone        = false;   // no window may open by itself before the background start has finished
 
+// Boot-time background server (server-headless.js, started by a Windows scheduled task before anybody logs on).
+// When it is installed, this tray app only ATTACHES to it (remote); it runs the server itself only when that is not possible.
+const headless = require('./headless-shared');
+const { createRemote } = require('./server-remote');
+let remote = null;
+
 const LOGIN_PREFS_FILE = path.join(USER_DATA, 'server-login-prefs.json');
 
 // The remembered password is encrypted with the OS keychain (Electron safeStorage), never stored as plain text.
@@ -317,6 +323,7 @@ function resetDatabaseKeepingLicense(dbPath) {
 
 // ── Global Server Process Lifecycle Handlers ──────────────────────────────────
 global.__restartServerApp = () => {
+  if (remote) { remoteAdminAction('restart-server'); return; }
   console.log('[Server] Restarting Panic Alarm Server application...');
   // --was-active: the server was active before this restart, so it comes back active by itself (no credentials needed)
   const args = process.argv.slice(1).filter(a => a !== '--was-active');
@@ -330,9 +337,11 @@ function confirmStop() {
   const choice = dialog.showMessageBoxSync({
     type: 'warning',
     title: 'Panic Alarm Server',
-    message: 'Quit the Panic Alarm Server application?',
-    detail: 'While the application is closed, NO panic alarms can be sent or received by any client. Only quit if you really mean to.',
-    buttons: ['Keep Running', 'Quit Application'],
+    message: remote ? 'Close the Panic Alarm tray application?' : 'Quit the Panic Alarm Server application?',
+    detail: remote
+      ? 'The Panic Alarm server itself keeps running in the background, so alarms still work. Only this tray icon is closed.'
+      : 'While the application is closed, NO panic alarms can be sent or received by any client. Only quit if you really mean to.',
+    buttons: remote ? ['Keep Open', 'Close Tray'] : ['Keep Running', 'Quit Application'],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -360,7 +369,35 @@ function confirmRestart() {
   });
   return choice === 1;
 }
-const restartWithConfirm = () => { if (confirmRestart()) global.__restartServerApp(); };
+const restartWithConfirm = () => {
+  if (remote && !adminSessionToken) { needAdminSignIn(); return; }
+  if (confirmRestart()) global.__restartServerApp();
+};
+
+// ── Actions on the background server (admin only: they carry the token of the admin who is signed in) ──
+function needAdminSignIn() {
+  dialog.showMessageBox({
+    type: 'info', title: 'Panic Alarm Server',
+    message: 'Sign in as administrator first.',
+    detail: 'The server runs in the background. Use Admin Login, then choose this again from the menu of the Admin window.',
+    buttons: ['OK'], noLink: true,
+  });
+}
+async function remoteAdminAction(endpoint) {
+  if (!remote || !adminSessionToken) { needAdminSignIn(); return; }
+  const r = await remote.adminAction(endpoint, adminSessionToken);
+  if (!r.ok) dialog.showMessageBox({ type: 'error', title: 'Panic Alarm Server', message: 'The server did not accept the request.', detail: r.error, buttons: ['OK'], noLink: true });
+}
+function stopBackgroundServerWithConfirm() {
+  if (!adminSessionToken) { needAdminSignIn(); return; }
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning', title: 'Panic Alarm Server',
+    message: 'Stop the Panic Alarm Server?',
+    detail: 'NO panic alarms can be sent or received by any client until the server is started again (open Panic Alarm Server from the Start menu) or the computer restarts. Only stop it if you really mean to.',
+    buttons: ['Keep Running', 'Stop Server'], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  if (choice === 1) remoteAdminAction('stop-server');
+}
 
 // Windows watchdog (watchdog.vbs) restarts the server after a crash but must NOT after a deliberate stop.
 const STOP_FLAG = process.platform === 'win32' && process.env.LOCALAPPDATA
@@ -556,6 +593,52 @@ function showNetworkWindow() {
 }
 
 
+
+// ── Attach to the background server ──────────────────────────────────────────
+// Installed by the Windows installer: server-headless.js runs from boot with nobody logged on. This tray app then
+// only shows its state and gives the admin the Admin Login / Edit IP; it never starts a second server.
+async function tryAttachToBackgroundServer() {
+  if (!app.isPackaged || process.platform !== 'win32' || !headless.isCoreEnabled()) return false;
+  const r = createRemote(headless);
+
+  // First start after an install with data from before: a person (never the system) decides keep / fresh. The
+  // background server waits for this (core-decision-pending) and only then starts, so nothing has the database
+  // open while it is reset. When it is already running, the data is kept: a database in use is never reset.
+  // A person opening the app after an admin stopped the server on purpose wants it back: lift the stop marker
+  // (the boot-time task then starts the server again within a minute)
+  if (!isUnattendedLaunch() && headless.isDeliberatelyStopped()) headless.setStopFlag(false);
+
+  // First start after an install with data from before: a person (never the system) decides keep / fresh.
+  // isFreshInstall() is NOT used here: it marks the install as seen at once, which would release the background
+  // server (it waits for that mark) before the question is answered. The mark is set after the answer.
+  freshInstallLaunch = !!MY_BUILD_STAMP && !headless.isInstallSeen(MY_BUILD_STAMP);
+  if (freshInstallLaunch) {
+    const dbFile = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(SHARED_DATA, 'data', 'panic_alarm.db');
+    if (fs.existsSync(dbFile) && !isUnattendedLaunch() && !(await r.refresh())) {
+      headless.setDecisionPending(true);   // the background server waits for the answer: nothing has the database open
+      try {
+        if (chooseKeepOrFresh() === 'fresh') {
+          if (await r.refresh()) {
+            // It started anyway (waited too long): a database that is in use is never reset
+            dialog.showMessageBox({ type: 'info', title: 'Panic Alarm Server', message: 'The server has already started, so your data was kept.', detail: 'To start fresh, ask Ciana Technologies support.', buttons: ['OK'], noLink: true });
+          } else {
+            resetDatabaseKeepingLicense(dbFile);
+          }
+        }
+      } finally { headless.setDecisionPending(false); }
+    }
+    headless.markInstallSeen(MY_BUILD_STAMP);   // releases the background server, which waits for this
+  }
+
+  // Windows starts the background server at boot; if it is not up yet (just installed / just started), wait for it
+  for (let i = 0; i < 60 && !(await r.refresh()); i++) await new Promise(res => setTimeout(res, 1500));
+  if (!r.online) return false;   // never came up: run the server in this app instead, so alarms still work
+  remote = r;
+  serverModule = r;
+  serverPort = r.port;
+  serverStarted = true;
+  return true;
+}
 
 // ── Start embedded server ─────────────────────────────────────────────────────
 let freshInstallLaunch = false;   // true only on the first launch after an install / upgrade
@@ -755,8 +838,9 @@ function buildAppMenu() {
     {
       label: 'File',
       submenu: [
-        { label: '🔄 Restart Application', accelerator: 'CmdOrCtrl+R', click: restartWithConfirm },
-        { label: '⏻ Quit Application', click: stopWithConfirm },
+        { label: remote ? '🔄 Restart Server' : '🔄 Restart Application', accelerator: 'CmdOrCtrl+R', click: restartWithConfirm },
+        ...(remote ? [{ label: '⏹ Stop Server…', click: stopBackgroundServerWithConfirm }] : []),
+        { label: remote ? '⏻ Close Tray' : '⏻ Quit Application', click: stopWithConfirm },
       ],
     },
     // Without an Edit menu, Cmd+C / Cmd+V / Cmd+A do not work in any window on macOS (e.g. pasting a Reset Code)
@@ -840,7 +924,7 @@ async function startServerWithSavedLogin() {
   if (!prefs.autoLogin || !prefs.username || !prefs.password) return { ok: false, error: 'Auto Login is not set up. Use Admin Login and tick "Auto Login".' };
   const r = await attemptAutoLogin(prefs.username, prefs.password);
   if (r && r.ok && r.token) {
-    if (serverModule && serverModule.setServerLoggedIn) serverModule.setServerLoggedIn(true);
+    if (serverModule && serverModule.setServerLoggedIn) await serverModule.setServerLoggedIn(true, r.token);
     refreshMenus();
     return { ok: true };
   }
@@ -1086,6 +1170,7 @@ function rebuildTrayMenu(running) {
 
 // ── Helper: attempt one HTTP login POST ───────────────────────────────────────
 function currentPort() {
+  if (remote) { if (remote.port) serverPort = remote.port; return serverPort; }   // follows an address / port change made in the background server
   if ((!serverPort || serverPort === 0) && httpServerInstance && httpServerInstance.address()) {
     const addr = httpServerInstance.address();
     if (addr && typeof addr === 'object' && addr.port) serverPort = addr.port;
@@ -1148,7 +1233,7 @@ ipcMain.handle('server-login', async (_, { username, password }) => {
 
 ipcMain.handle('login-success', (_, { token }) => {
   if (serverModule && serverModule.setServerLoggedIn) {
-    serverModule.setServerLoggedIn(true);
+    serverModule.setServerLoggedIn(true, token);
   }
   // Close login window and open admin panel
   if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
@@ -1170,7 +1255,7 @@ ipcMain.handle('admin-logout', () => {
 
 ipcMain.handle('restart-server', () => { restartWithConfirm(); });
 
-ipcMain.handle('stop-server', () => { stopWithConfirm(); });
+ipcMain.handle('stop-server', () => { if (remote) stopBackgroundServerWithConfirm(); else stopWithConfirm(); });
 
 ipcMain.handle('get-login-prefs', () => {
   const p = getLoginPrefs();
@@ -1195,7 +1280,7 @@ ipcMain.handle('network-save', async (_, { host, port, username, password }) => 
   if (!serverModule || !serverModule.applyNetworkConfig) return { ok: false, error: 'Server is not ready yet' };
   const auth = await attemptLogin(String(username || ''), String(password || ''));
   if (!auth.ok) return { ok: false, error: auth.retry ? 'Server is not ready yet' : 'Invalid admin credentials' };
-  const r = await serverModule.applyNetworkConfig({ host, port });
+  const r = await serverModule.applyNetworkConfig({ host, port }, auth.token);
   if (!r.ok) return r;
   eventLog.info('network_config_changed_from_tray', { host: r.host, port: r.port });
   if (r.live) reloadAdminWindow(r.port);
@@ -1299,13 +1384,42 @@ app.on('web-contents-created', (_e, contents) => {
   });
 });
 
+// Tray app attached to the background server: keep its view of the server current, and take the server over
+// itself if the background one stops answering for a long time (e.g. its scheduled task was removed by hand).
+function startRemoteWatch() {
+  let failures = 0;
+  setInterval(async () => {
+    const ok = await remote.refresh();
+    if (ok) { failures = 0; refreshMenus(); return; }
+    failures++;
+    refreshMenus(true);
+    // About 2 minutes without an answer: the background server is gone and not coming back by itself -> run it here
+    if (failures === 24) {
+      eventLog.warn('tray_taking_over_background_server');
+      remote = null; serverModule = null; serverStarted = false; serverPort = 0;
+      app.relaunch(); app.quit();
+    }
+  }, 5000).unref();
+}
+
 app.whenReady().then(async () => {
   if (!gotLock) return;   // another instance owns the server — this one is quitting
+  createTray();
+  setAutoLaunch(true);
+  Menu.setApplicationMenu(buildAppMenu());
+
+  // With the background server installed (boot-time), this app only attaches to it
+  if (await tryAttachToBackgroundServer()) {
+    console.log('[Server] Attached to the background server on port', serverPort);
+    startupDone = true;
+    startRemoteWatch();
+    refreshMenus(true);
+    return;
+  }
+
   // Start embedded server immediately (before showing any window)
   startEmbeddedServer();
-  createTray();
   ensureWindowsFirewallRule();
-  setAutoLaunch(true);
 
   // Set global application menu for OS menu bar
   Menu.setApplicationMenu(buildAppMenu());

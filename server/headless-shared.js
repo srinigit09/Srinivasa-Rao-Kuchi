@@ -53,6 +53,21 @@ function getBuildStamp(execPath, resourcesDir) {
   } catch { return null; }   // dev mode
 }
 
+// When the installer ran (ms since epoch), from the FILETIME it wrote into install-stamp; 0 when unknown
+function installTimeOf(stamp) {
+  try {
+    const ft = BigInt(String(stamp).split(':').pop());
+    const ms = Number(ft / 10000n) - 11644473600000;
+    return ms > 0 && ms <= Date.now() + 60000 ? ms : 0;
+  } catch { return 0; }
+}
+// A silent installation has nobody to ask: the installer leaves this marker and the data is kept
+const SKIP_FILE = () => path.join(sharedDataDir(), 'core-skip-decision');
+function takeSkipDecision() {
+  try { if (fs.existsSync(SKIP_FILE())) { fs.unlinkSync(SKIP_FILE()); return true; } } catch { /* ignore */ }
+  return false;
+}
+
 function isInstallSeen(stamp) {
   try { return fs.readFileSync(SEEN_FILE(), 'utf8').trim() === stamp; } catch { return false; }
 }
@@ -67,7 +82,7 @@ function setDecisionPending(on) {
 }
 // A marker left behind by a tray app that crashed must not hold the server back for ever
 function isDecisionPending() {
-  try { return Date.now() - fs.statSync(PENDING_FILE()).mtimeMs < 15 * 60 * 1000; } catch { return false; }
+  try { return Date.now() - fs.statSync(PENDING_FILE()).mtimeMs < 30 * 60 * 1000; } catch { return false; }
 }
 
 // ── Deliberate stop ────────────────────────────────────────────────────────────
@@ -108,7 +123,7 @@ function clearRuntime() { try { fs.unlinkSync(RUNTIME_FILE()); } catch { /* not 
 function isCoreEnabled() { try { return fs.existsSync(ENABLED_FILE()); } catch { return false; } }
 
 module.exports = {
-  sharedDataDir, getBuildStamp, isInstallSeen, markInstallSeen, setDecisionPending, isDecisionPending,
+  sharedDataDir, getBuildStamp, installTimeOf, takeSkipDecision, isInstallSeen, markInstallSeen, setDecisionPending, isDecisionPending,
   isDeliberatelyStopped, setStopFlag,
   writeRuntime, readRuntime, clearRuntime, isCoreEnabled,
 };

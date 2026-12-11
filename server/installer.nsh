@@ -12,6 +12,18 @@
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 
+; Runs when the installer / uninstaller starts: the background server restarts itself within seconds when it is killed,
+; so its scheduled task is switched off and ended first - otherwise the files being replaced stay "in use".
+!macro customInit
+  nsExec::Exec 'schtasks /Change /TN "PanicAlarmServerCore" /DISABLE'
+  nsExec::Exec 'schtasks /End /TN "PanicAlarmServerCore"'
+!macroend
+
+; One line of the scheduled-task definition (UTF-16, as Task Scheduler expects)
+!macro CoreTaskLine _line
+  FileWriteUTF16LE $2 "${_line}$\r$\n"
+!macroend
+
 !macro customInstall
   ; A new stamp on EVERY install run (even the same installer twice): the app compares it with the one it has
   ; already seen and then offers keep-data / start-fresh. Does not rely on file dates.
@@ -44,11 +56,68 @@
   ; Watchdog: every minute, for whichever user is logged in, restart PanicAlarmServer if it is not running
   ; (crash / killed). Not restarted after a deliberate, confirmed Quit.
   nsExec::Exec 'schtasks /Create /TN "PanicAlarmServerWatchdog" /TR "wscript.exe //B //Nologo \"$INSTDIR\resources\watchdog.vbs\"" /SC MINUTE /MO 1 /RU "BUILTIN\Users" /IT /RL LIMITED /F'
+
+  ; ── Background server: starts when the COMPUTER starts, before anybody logs on ──────────────────────────────
+  ; Runs as SYSTEM, so after a restart / shutdown / Windows update the alarm system is back by itself, with nobody
+  ; at the computer. Started at boot and re-checked every minute (a copy that already runs is never started twice),
+  ; no execution time limit (the default of a task made on the command line is 72 hours), restarted when it fails.
+  DetailPrint "Setting up the background server (starts with the computer)..."
+  ; Fresh start: a deliberate-stop marker or an unanswered question from an earlier run must not hold the new server back
+  Delete "$APPDATA\PanicAlarmServer\core-stopped.flag"
+  Delete "$APPDATA\PanicAlarmServer\core-decision-pending"
+  Delete "$APPDATA\PanicAlarmServer\core-skip-decision"
+  ${If} ${Silent}
+    ; nobody is there to be asked "keep data or start fresh": keep the data
+    FileOpen $2 "$APPDATA\PanicAlarmServer\core-skip-decision" w
+    FileClose $2
+  ${EndIf}
+  FileOpen $2 "$PLUGINSDIR\core-task.xml" w
+  FileWriteWord $2 "65279"
+  !insertmacro CoreTaskLine "<?xml version='1.0' encoding='UTF-16'?>"
+  !insertmacro CoreTaskLine "<Task version='1.2' xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'>"
+  !insertmacro CoreTaskLine "<RegistrationInfo><Description>Panic Alarm Server - background server (starts with the computer)</Description></RegistrationInfo>"
+  !insertmacro CoreTaskLine "<Triggers>"
+  !insertmacro CoreTaskLine "<BootTrigger><Enabled>true</Enabled></BootTrigger>"
+  !insertmacro CoreTaskLine "<TimeTrigger><Repetition><Interval>PT1M</Interval></Repetition><StartBoundary>2020-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>"
+  !insertmacro CoreTaskLine "</Triggers>"
+  !insertmacro CoreTaskLine "<Principals><Principal id='Author'><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>"
+  !insertmacro CoreTaskLine "<Settings>"
+  !insertmacro CoreTaskLine "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"
+  !insertmacro CoreTaskLine "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+  !insertmacro CoreTaskLine "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+  !insertmacro CoreTaskLine "<AllowHardTerminate>true</AllowHardTerminate>"
+  !insertmacro CoreTaskLine "<StartWhenAvailable>true</StartWhenAvailable>"
+  !insertmacro CoreTaskLine "<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"
+  !insertmacro CoreTaskLine "<AllowStartOnDemand>true</AllowStartOnDemand>"
+  !insertmacro CoreTaskLine "<Enabled>true</Enabled>"
+  !insertmacro CoreTaskLine "<Hidden>true</Hidden>"
+  !insertmacro CoreTaskLine "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"
+  !insertmacro CoreTaskLine "<Priority>4</Priority>"
+  !insertmacro CoreTaskLine "<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>"
+  !insertmacro CoreTaskLine "</Settings>"
+  !insertmacro CoreTaskLine "<Actions Context='Author'><Exec><Command>$INSTDIR\resources\core-run.cmd</Command></Exec></Actions>"
+  !insertmacro CoreTaskLine "</Task>"
+  FileClose $2
+  nsExec::Exec 'schtasks /Create /TN "PanicAlarmServerCore" /XML "$PLUGINSDIR\core-task.xml" /RU SYSTEM /F'
+  Pop $0
+  ${If} $0 == 0
+    ; Tells the tray app that a background server is expected (it then attaches instead of starting a second server)
+    FileOpen $2 "$APPDATA\PanicAlarmServer\core-enabled" w
+    FileWrite $2 "1"
+    FileClose $2
+    nsExec::Exec 'schtasks /Run /TN "PanicAlarmServerCore"'
+  ${Else}
+    ; Not possible on this PC: the tray app runs the server itself, as before
+    DetailPrint "Background server could not be set up (code $0) - the tray app will run the server."
+    Delete "$APPDATA\PanicAlarmServer\core-enabled"
+  ${EndIf}
 !macroend
 
 ; Runs early in the uninstaller: remove the watchdog and autostart FIRST so nothing can restart the
 ; server, then stop every running copy (all logged-in Windows users) before the files are deleted.
 !macro customUnInit
+  nsExec::Exec 'schtasks /End /TN "PanicAlarmServerCore"'
+  nsExec::Exec 'schtasks /Delete /TN "PanicAlarmServerCore" /F'
   nsExec::Exec 'schtasks /Delete /TN "PanicAlarmServerWatchdog" /F'
   SetRegView 64
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "PanicAlarmServer"
@@ -56,6 +125,14 @@
 !macroend
 
 !macro customUnInstall
+  nsExec::Exec 'schtasks /Delete /TN "PanicAlarmServerCore" /F'
+  ; The markers of the background server belong to this installation (the data itself is handled below)
+  SetShellVarContext all
+  Delete "$APPDATA\PanicAlarmServer\core-enabled"
+  Delete "$APPDATA\PanicAlarmServer\core-runtime.json"
+  Delete "$APPDATA\PanicAlarmServer\core-stopped.flag"
+  Delete "$APPDATA\PanicAlarmServer\core-decision-pending"
+  Delete "$APPDATA\PanicAlarmServer\core-skip-decision"
   nsExec::Exec 'schtasks /Delete /TN "PanicAlarmServerWatchdog" /F'
   nsExec::Exec 'taskkill /F /IM "PanicAlarmServer.exe"'
   DetailPrint "Removing Windows Firewall rules for Panic Alarm Server..."

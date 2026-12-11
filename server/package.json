@@ -34,6 +34,10 @@
       {
         "from": "watchdog.vbs",
         "to": "watchdog.vbs"
+      },
+      {
+        "from": "core-run.cmd",
+        "to": "core-run.cmd"
       }
     ],
     "appId": "com.hospital.panicalarm.server",
@@ -44,6 +48,9 @@
     },
     "files": [
       "server-main.js",
+      "server-headless.js",
+      "headless-shared.js",
+      "server-remote.js",
       "brand.js",
       "server-preload.js",
       "server.js",
