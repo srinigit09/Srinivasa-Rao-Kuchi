@@ -190,25 +190,25 @@ textarea:focus { outline: none; border-color: #3b82d4; box-shadow: 0 0 0 3px rgb
   async function loadServerInfo() {
     try {
       const info = await sapi.getServerInfo();
-      const port = info.port;
+      const port = info && info.port;
       if (!port || port === 0) {
         document.getElementById('serverBadge').textContent = '⏳ Server starting…';
-        setTimeout(loadServerInfo, 250);
         return;
       }
       const ips  = info.ips && info.ips.length ? info.ips : [];
       window._serverHost = info.host || 'localhost';
       const primaryIp = ips[0] || null;
-      document.getElementById('serverBadge').textContent =
-        primaryIp ? `🟢 Running  ·  ${primaryIp}:${port}` : `🟢 Running  ·  Port ${port}`;
+      const badgeText = primaryIp ? `🟢 Running  ·  ${primaryIp}:${port}` : `🟢 Running  ·  Port ${port}`;
+      if (document.getElementById('serverBadge').textContent !== badgeText) {
+        document.getElementById('serverBadge').textContent = badgeText;
+      }
     } catch {
       document.getElementById('serverBadge').textContent = '⏳ Server starting…';
-      setTimeout(loadServerInfo, 300);
     }
   }
 
   loadServerInfo();
-  setInterval(loadServerInfo, 10000);   // follow adapters being enabled / disabled while this window is open
+  setInterval(loadServerInfo, 5000);   // follow adapters being enabled / disabled while this window is open
 
   // ── Activation ─────────────────────────────────────────────────
   function showSection(name) {
@@ -254,7 +254,6 @@ textarea:focus { outline: none; border-color: #3b82d4; box-shadow: 0 0 0 3px rgb
       else showErr('Cannot reach server. Please quit and relaunch the app.');
     }
   }
-  showSection('none');
   checkActivation();
 
   function copyText(text, btn) {

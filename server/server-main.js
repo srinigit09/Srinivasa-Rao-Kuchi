@@ -860,13 +860,18 @@ function getLocalHost() {
 // ── Create login window ───────────────────────────────────────────────────────
 function createLoginWindow() {
   if (!app.isReady() || standbyMode) return;
-  if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return; }
+  if (loginWindow && !loginWindow.isDestroyed()) {
+    loginWindow.show();
+    loginWindow.focus();
+    return;
+  }
 
   // Size is the CONTENT area (Windows adds a title bar and frame on top) and never taller than the screen
   const workH = require('electron').screen.getPrimaryDisplay().workAreaSize.height;
   loginWindow = new BrowserWindow({
     width: 440, height: Math.min(700, workH - 40),
     useContentSize: true,
+    show: false,
     resizable: false, center: true,
     title: 'Panic Alarm Server — Login',
     icon: path.join(__dirname, 'assets', 'server-icon.png'),
@@ -877,6 +882,12 @@ function createLoginWindow() {
   });
   loginWindow.setMenu(null);
   loginWindow.loadFile(path.join(__dirname, 'renderer', 'server-login.html'));
+  loginWindow.once('ready-to-show', () => {
+    if (loginWindow && !loginWindow.isDestroyed()) {
+      loginWindow.show();
+      loginWindow.focus();
+    }
+  });
   loginWindow.on('closed', () => { loginWindow = null; });
 }
 
@@ -1349,12 +1360,14 @@ ipcMain.handle('login-success', (_, { token }) => {
 // saved Auto Login credentials are NOT used to reopen it: the panel falls back to the login window.
 ipcMain.handle('admin-relogin', async () => ({ ok: false }));
 
-// Signing out only closes the Admin UI. The server itself keeps running (and stays active) so alarms keep working.
+// Signing out closes the Admin UI and immediately opens the login window (without looping or blinking).
+// The server itself keeps running in the background so alarms keep working.
 ipcMain.handle('admin-logout', () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.close();
     mainWindow = null;
   }
+  createLoginWindow();
   refreshMenus(true);
 });
 
