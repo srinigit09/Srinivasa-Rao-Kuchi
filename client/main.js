@@ -570,7 +570,8 @@ const gotLock = app.requestSingleInstanceLock({ buildStamp: MY_BUILD_STAMP });
 if (!gotLock) {
   // Another instance is already running — quit this one immediately.
   // If that instance is an OLDER build it will notice and restart itself with the new code.
-  app.quit();
+  if (app.dock) app.dock.hide();
+  app.exit(0);
 }
 app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
   // A newer build was launched while this old one was still running in the tray:
@@ -1153,8 +1154,7 @@ function setAutoLaunch(enabled) {
 //  LAUNCH
 // ═══════════════════════════════════════════════════════════════════════════════
 function hideDock() {
-  // On macOS hide the dock icon — app lives entirely in the system tray
-  if (app.dock) app.dock.hide();
+  // Active client instance keeps its dock icon visible on macOS.
 }
 
 let reconnectWatchdogTimer = null;

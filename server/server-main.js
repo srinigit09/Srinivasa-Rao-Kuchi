@@ -123,7 +123,10 @@ function getBuildStamp() {
 }
 const MY_BUILD_STAMP = getBuildStamp();
 const gotLock = app.requestSingleInstanceLock({ buildStamp: MY_BUILD_STAMP });
-if (!gotLock) app.quit();
+if (!gotLock) {
+  if (app.dock) app.dock.hide();
+  app.exit(0);
+}
 // Launches made by the system itself (Run key, login item, watchdog) carry one of these flags
 const AUTOSTART_FLAGS = ['--autostart', '--watchdog'];
 const isAutomaticLaunch = (argv) => Array.isArray(argv) && argv.some(a => AUTOSTART_FLAGS.includes(a));
