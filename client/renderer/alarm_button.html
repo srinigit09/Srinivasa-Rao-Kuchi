@@ -138,15 +138,15 @@ html, body {
     if (!peerState || peerState.serverUnavailable) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>OFFLINE';
-      btn.title = 'Server is Unavailable Or Check the IP Address';
+      btn.title = 'Server is offline — Ensure server is running and check IP address';
     } else if (peerState.serverAwaitingLogin) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>NOT READY';
-      btn.title = 'Panic Alarm server is running but awaiting administrator sign-in';
+      btn.title = 'Server is awaiting administrator sign-in';
     } else if (peerState.receiversAvailable === 0) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'NO PEERS<br>ONLINE';
-      btn.title = 'No other client stations are online to receive alarms · Click to arm';
+      btn.title = 'No other client stations are online to receive alarms';
     } else {
       btn.classList.remove('has-warning');
       warningEl.textContent = '';
