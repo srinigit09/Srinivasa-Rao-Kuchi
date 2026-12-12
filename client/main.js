@@ -636,11 +636,8 @@ function connectSocket(config) {
     timeout           : 10000,
     auth              : { token: config.token },
   });
-  let wasConnected = false;
-
   socket.on('connect', () => {
     console.log('[Socket] Connected to server transport');
-    wasConnected = true;
     lastConnectedAt = Date.now();
     ensureRegistration().catch(() => {});   // clinic removed / token rejected on the server? fixes itself
 
@@ -687,7 +684,6 @@ function connectSocket(config) {
   socket.on('disconnect', (reason) => {
     markOutageStart();
     console.log(`[Socket] Disconnected from server (${reason}) — retrying automatically in background...`);
-    wasConnected = false;
     isServerReadyState = false;
     lastPeerStatus = { totalOnline: 1, receiversAvailable: 0 };
     if (alarmButton && !alarmButton.isDestroyed()) {
@@ -765,7 +761,7 @@ function createSetupWindow() {
   setupWindow.show();
   setupWindow.focus();
   setupWindow.moveTop();
-  setupWindow.on('closed', () => { setupWindow = null; hideDock(); });
+  setupWindow.on('closed', () => { setupWindow = null; });
 }
 
 // ── Doctor: floating round red ALERT button ────────────────────────────────────
@@ -1266,10 +1262,6 @@ function setAutoLaunch(enabled) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  LAUNCH
 // ═══════════════════════════════════════════════════════════════════════════════
-function hideDock() {
-  // Active client instance keeps its dock icon visible on macOS.
-}
-
 let reconnectWatchdogTimer = null;
 function startReconnectWatchdog(config) {
   if (reconnectWatchdogTimer) clearInterval(reconnectWatchdogTimer);
@@ -1339,7 +1331,6 @@ function startReconnectWatchdog(config) {
 }
 
 function launchAfterSetup(config) {
-  hideDock();
   setAutoLaunch(true);
   rebuildTrayMenu(config, false);
   if (!alarmButton || alarmButton.isDestroyed()) {
@@ -1376,7 +1367,6 @@ app.whenReady().then(() => {
     if (!ok) console.warn('[Alarm] Ctrl+F8 shortcut could not be registered (already used by another program)');
   } catch (e) { console.warn('[Alarm] Ctrl+F8 shortcut registration failed:', e.message); }
   startupTrace(`started (configured=${!!(loadConfig() && loadConfig().token)})`);
-  hideDock();
   ensureWindowsFirewallRule();
 
   // Every (re)install / upgrade: if a registration from a previous install exists, the user chooses
