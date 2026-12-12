@@ -530,6 +530,7 @@ let tray           = null;
 let socket         = null;   // Socket.IO connection in main process
 let isQuitting     = false;  // true once the user has quit — suppresses disconnect dialog
 let isServerReadyState = false; // true when server has reported authenticated ready state
+let lastPeerStatus = null;   // latest peer status from server (e.g. receiversAvailable)
 
 // ── Single instance lock — prevents multiple tray icons ──────────────────────
 // Identifies THIS build/install (read once at startup, so a running old process keeps its old id
@@ -658,6 +659,13 @@ function connectSocket(config) {
     rememberServerAddresses(p);
   });
 
+  socket.on('peer_status', (data) => {
+    lastPeerStatus = data;
+    if (alarmButton && !alarmButton.isDestroyed()) {
+      alarmButton.webContents.send('peer-status', data);
+    }
+  });
+
   socket.on('server_state', (state) => {
     console.log('[Socket] Server readiness state:', state);
     isServerReadyState = !!(state && state.ready);
@@ -681,6 +689,10 @@ function connectSocket(config) {
     console.log(`[Socket] Disconnected from server (${reason}) — retrying automatically in background...`);
     wasConnected = false;
     isServerReadyState = false;
+    lastPeerStatus = { totalOnline: 1, receiversAvailable: 0 };
+    if (alarmButton && !alarmButton.isDestroyed()) {
+      alarmButton.webContents.send('peer-status', lastPeerStatus);
+    }
     rebuildTrayMenu(config, 'disconnected');
     if (shell && shell.beep) shell.beep();
     notifyClientUser('disconnected', 'Panic Alarm Server Unavailable', `Cannot connect to Panic Alarm Server at ${config.serverUrl}. Reconnecting automatically...`);
@@ -780,6 +792,9 @@ function createAlarmButton(config) {
   alarmButton.loadFile(path.join(__dirname, 'renderer', 'alarm_button.html'));
   alarmButton.webContents.once('did-finish-load', () => {
     alarmButton.webContents.send('client-config', withUserButtonPrefs(config));
+    if (lastPeerStatus) {
+      alarmButton.webContents.send('peer-status', lastPeerStatus);
+    }
   });
   alarmButton.on('closed', () => {
     alarmButton = null;

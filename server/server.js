@@ -1699,6 +1699,33 @@ app.post('/api/client/alarm/no-response', requireClient, (req, res) => {
 });
 
 // ── Socket.IO ──────────────────────────────────────────────────
+async function broadcastRoomPeerCount(code) {
+  if (!code) return;
+  const roomName = `hospital_${code}`;
+  try {
+    const sockets = await io.in(roomName).fetchSockets();
+    const deviceIds = new Set();
+    for (const s of sockets) {
+      if (s.data && s.data.deviceId) deviceIds.add(s.data.deviceId);
+      else deviceIds.add(s.id);
+    }
+    const totalDevices = deviceIds.size;
+    for (const s of sockets) {
+      const myDev = s.data && s.data.deviceId;
+      let otherDevices = 0;
+      for (const d of deviceIds) {
+        if (!myDev || d !== myDev) otherDevices++;
+      }
+      s.emit('peer_status', {
+        totalOnline: totalDevices,
+        receiversAvailable: otherDevices,
+      });
+    }
+  } catch (e) {
+    console.error('[WS] peer count broadcast failed:', e.message);
+  }
+}
+
 io.on('connection', (socket) => {
   console.log(`[WS] Connected: ${socket.id}`);
   eventLog.info('socket_connected', { socketId: socket.id, ip: socket.handshake && socket.handshake.address });
@@ -1730,8 +1757,10 @@ io.on('connection', (socket) => {
       return;
     }
     if (code) {
+      socket.data.hospitalCode = code;
       socket.join(`hospital_${code}`);
       console.log(`[WS] ${socket.id} joined hospital_${code} (${data.userName || data.user_name || ''})`);
+      broadcastRoomPeerCount(code);
     }
     // Acknowledge join with server readiness state
     socket.emit('server_state', {
@@ -1743,6 +1772,9 @@ io.on('connection', (socket) => {
   socket.on('disconnect', (reason) => {
     console.log(`[WS] Disconnected: ${socket.id}`);
     eventLog.info('socket_disconnected', { socketId: socket.id, deviceId: socket.data && socket.data.deviceId, reason });
+    if (socket.data && socket.data.hospitalCode) {
+      broadcastRoomPeerCount(socket.data.hospitalCode);
+    }
   });
 });
 

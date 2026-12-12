@@ -39,7 +39,7 @@ html, body {
   transform: scale(1.04);
 }
 
-.btn-label, .btn-sublabel, .btn-detail { display: none; }
+.btn-label, .btn-sublabel, .btn-detail, .btn-idle-warning { display: none; }
 
 /* Result text ("SENT OK" / "NOT SENT!") is shown on the button for 1-3 seconds only, then hidden again */
 .btn-alert.status .btn-label, .btn-alert.status .btn-sublabel, .btn-alert.status .btn-detail {
@@ -49,6 +49,14 @@ html, body {
 .btn-alert.status .btn-label    { font-size: 15px; }
 .btn-alert.status .btn-sublabel { font-size: 13px; }
 .btn-alert.status .btn-detail   { font-size: 7.5px; font-weight: 700; max-width: 74px; margin-top: 2px; line-height: 1.1; }
+
+/* Idle Warning when no recipients are available (only shown when not armed and not in status) */
+.btn-alert.no-receivers:not(.armed):not(.status) .btn-idle-warning {
+  display: block; color: #ffffff; font-weight: 800; font-size: 8px; line-height: 1.15;
+  text-align: center; text-transform: uppercase; max-width: 74px; letter-spacing: 0.2px;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
 /* "TAP AGAIN!" text: appears 0.8 s after the first tap and stays 1 s (the button keeps its colour; stays armed for 3 s) */
 .btn-alert.armed.show-tap .btn-label, .btn-alert.armed.show-tap .btn-sublabel {
   display: block; color: #fff; font-weight: 800; line-height: 1.1; text-align: center;
@@ -62,6 +70,7 @@ html, body {
 <div class="wrap">
   <button class="btn-alert" id="btnAlert"
     title="Click to arm · Click again to send PANIC ALARM · Drag to move">
+    <div class="btn-idle-warning" id="btnIdleWarning"></div>
     <div class="btn-label"    id="btnLabel"></div>
     <div class="btn-sublabel" id="btnSub"></div>
     <div class="btn-detail"   id="btnDetail"></div>
@@ -117,6 +126,31 @@ html, body {
   }
   api.getConfig().then(applyConfig);
   api.onClientConfig(applyConfig);
+
+  // ── Peer Status: Warn when no other recipients are online ─────────
+  let receiversCount = null;
+  function updateIdleState() {
+    const btn = document.getElementById('btnAlert');
+    const warningEl = document.getElementById('btnIdleWarning');
+    if (receiversCount === 0) {
+      btn.classList.add('no-receivers');
+      warningEl.innerHTML = 'NO RECIPIENTS<br>AVAILABLE';
+      btn.title = 'No other client stations are online to receive alarms · Click to arm';
+    } else {
+      btn.classList.remove('no-receivers');
+      warningEl.textContent = '';
+      btn.title = 'Click to arm · Click again to send PANIC ALARM · Drag to move';
+    }
+  }
+
+  if (api.onPeerStatus) {
+    api.onPeerStatus(data => {
+      if (data && typeof data.receiversAvailable === 'number') {
+        receiversCount = data.receiversAvailable;
+        updateIdleState();
+      }
+    });
+  }
 
   // ── Right-click → colour picker ───────────────────────────────────
   document.addEventListener('contextmenu', e => { e.preventDefault(); api.showColourMenu(); });
