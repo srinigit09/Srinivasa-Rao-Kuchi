@@ -24,16 +24,6 @@ body {
 /* ── Body ── */
 .card-body { padding: 16px 20px 18px; }
 
-/* ── Clinic pill ── */
-.hospital-pill {
-  display: flex; align-items: center; gap: 8px;
-  background: #f0fdf4; border: 1px solid #bbf7d0;
-  border-radius: 8px; padding: 7px 12px; margin-bottom: 12px;
-}
-.hospital-pill .hp-text { flex: 1; }
-.hospital-pill .hp-name { font-size: 12px; font-weight: 700; color: #166534; }
-.hospital-pill .hp-code { font-size: 10px; color: #16a34a; margin-top: 1px; }
-
 /* ── Section title ── */
 .section-title {
   font-size: 9px; font-weight: 700; text-transform: uppercase;
@@ -152,7 +142,7 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       <img src="../assets/ciana-mark.png" alt="Ciana Technologies" style="width:28px; height:28px; object-fit:contain; display:block; flex-shrink:0;">
       <span style="font-size:13px; font-weight:800; color:#0a0a0a; white-space:nowrap;">Ciana <span style="color:#2e6da4;">Technologies</span></span>
     </div>
-    <!-- Page heading: centred, as before (moved up a little) -->
+    <!-- Page heading -->
     <div style="text-align:center; padding: 0 0 8px; border-bottom: 1px solid #e2e8f0; margin-bottom: 10px;">
       <div style="font-size:28px; line-height:1.1; margin-bottom:2px;">🚨</div>
       <div style="font-size:11px; font-weight:800; letter-spacing:1.5px; color:#1e293b; text-transform:uppercase;">Panic Alarm Client</div>
@@ -160,7 +150,7 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       <div id="connStatus" style="font-size:10px; margin-top:3px; display:none;"></div>
     </div>
 
-    <!-- Server connection (register mode only) -->
+    <!-- Server connection & Clinic selection (unified for both Register and Edit) -->
     <div id="serverSection">
       <div class="fg">
         <label>Server IP &amp; Port <span class="required-star">*</span></label>
@@ -180,14 +170,6 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
         <select id="departmentSelect" disabled>
           <option value="">None</option>
         </select>
-      </div>
-    </div>
-
-    <!-- Clinic pill (edit mode only) -->
-    <div class="hospital-pill" id="hospitalPill" style="display:none">
-      <div class="hp-text">
-        <div class="hp-name" id="hospitalName">—</div>
-        <div class="hp-code" id="hospitalCode">—</div>
       </div>
     </div>
 
@@ -229,25 +211,6 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
           <input type="text" id="mgmtRoom" maxlength="40" placeholder="Enter Management Room number" autocomplete="off">
         </div>
       </div>
-    </div>
-
-    <!-- Server URL + Department (edit mode only) -->
-    <div class="fg" id="deptEditSection" style="display:none">
-      <label>Server URL <span class="required-star">*</span></label>
-      <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="serverUrlEdit" placeholder="http://<server-ip>:<port>" autocomplete="off" spellcheck="false" style="margin-bottom:0;flex:1">
-        <button class="btn-reload" id="btnConnectEdit" title="Connect to this server and reload clinics">⟳ Connect</button>
-      </div>
-      <div style="height:8px"></div>
-      <label>Clinic Name <span class="required-star">*</span></label>
-      <select id="hospitalSelectEdit">
-        <option value="">— Loading clinics… —</option>
-      </select>
-      <div style="height:8px"></div>
-      <label>Department / Block</label>
-      <select id="departmentSelectEdit">
-        <option value="">None</option>
-      </select>
     </div>
 
     <div style="display:flex;gap:8px;margin-top:8px">
@@ -364,142 +327,16 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 
   // ── Load clinics dropdown ───────────────────────────────────────────────────
-  // preSelectCode: clinic code to pre-select after loading (optional)
-  // writeBackUrl:  when true, write the normalised URL back into the input (only
-  //                used during init/pre-fill so the user's own typing is never overwritten)
-  async function loadHospitals(serverUrl, preSelectCode, writeBackUrl) {
+  async function loadHospitals(serverUrl, preSelectCode, writeBackUrl, preSelectDept) {
     const sel = document.getElementById('hospitalSelect');
     sel.innerHTML = '<option value="">⏳ Loading clinics…</option>';
     sel.disabled = true;
     verifiedHospitalCode = null;
     verifiedHospitalName = null;
-    flash('', false); // clear any previous error
+    flash('', false);
 
     const url = normaliseUrl(serverUrl);
     if (writeBackUrl) document.getElementById('serverUrl').value = url;
-    if (!url) { sel.innerHTML = '<option value="">— Enter server URL above to load —</option>'; return; }
-
-    try {
-      const resp = await fetch(`${url}/api/public/hospitals`, { signal: AbortSignal.timeout(8000) });
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      allHospitals = await resp.json();
-      if (!allHospitals.length) {
-        sel.innerHTML = '<option value="">⚠️ No clinics on server yet</option>';
-        return;
-      }
-      sel.innerHTML = '';
-      allHospitals.forEach(h => {
-        const opt = document.createElement('option');
-        opt.value = h.hospital_code;
-        opt.textContent = `${h.client_name}  (${h.hospital_code})`;
-        sel.appendChild(opt);
-      });
-      sel.disabled = false;
-      // Pre-select by saved clinic code, else fall back to first entry
-      const target = preSelectCode
-        ? allHospitals.find(h => h.hospital_code === preSelectCode.toUpperCase())
-        : null;
-      sel.value = target ? target.hospital_code : allHospitals[0].hospital_code;
-      onHospitalChange();
-    } catch {
-      sel.innerHTML = '<option value="">❌ Cannot reach server</option>';
-      flash('Cannot connect to server. Check the IP address and ensure the server is running.', false);
-    }
-  }
-
-  function onHospitalChange() {
-    const sel  = document.getElementById('hospitalSelect');
-    const code = sel.value;
-    if (!code) { verifiedHospitalCode = null; verifiedHospitalName = null; return; }
-    const match = allHospitals.find(h => h.hospital_code === code);
-    if (match) { verifiedHospitalCode = match.hospital_code; verifiedHospitalName = match.client_name; }
-    const url = normaliseUrl(document.getElementById('serverUrl').value);
-    loadDepartmentsRegister(url, code);
-  }
-
-  async function loadDepartmentsRegister(serverUrl, hospitalCode) {
-    const sel = document.getElementById('departmentSelect');
-    sel.innerHTML = '<option value="">None</option>';
-    sel.disabled = true;
-    if (!serverUrl || !hospitalCode) return;
-    try {
-      const resp = await fetch(`${serverUrl}/api/public/departments/${hospitalCode}`,
-        { signal: AbortSignal.timeout(5000) });
-      if (!resp.ok) return;
-      const depts = await resp.json();
-      depts.forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.name; opt.textContent = d.name;
-        sel.appendChild(opt);
-      });
-      sel.disabled = (depts.length === 0);
-    } catch { /* departments optional */ }
-  }
-
-  let _deptEditToken = 0;
-  async function loadDepartmentsEdit(serverUrl, hospitalCode, current) {
-    const token = ++_deptEditToken;
-    const sel = document.getElementById('departmentSelectEdit');
-    sel.innerHTML = '<option value="">None</option>';
-    if (!serverUrl || !hospitalCode) return;
-    try {
-      const resp = await fetch(`${serverUrl}/api/public/departments/${hospitalCode}`,
-        { signal: AbortSignal.timeout(5000) });
-      if (token !== _deptEditToken) return;  // stale — a newer call already took over
-      if (!resp.ok) return;
-      const depts = await resp.json();
-      if (token !== _deptEditToken) return;  // stale
-      depts.forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.name; opt.textContent = d.name;
-        sel.appendChild(opt);
-      });
-      if (current) sel.value = current;
-    } catch { /* optional */ }
-  }
-
-  // ── Server URL events (register mode) — user can edit & reload ───────────────
-  document.getElementById('serverUrl').addEventListener('blur', () => {
-    const url = document.getElementById('serverUrl').value.trim();
-    if (url) loadHospitals(url, null, false);
-  });
-  document.getElementById('serverUrl').addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); loadHospitals(document.getElementById('serverUrl').value, null, false); }
-  });
-  document.getElementById('btnReload').addEventListener('click', () => {
-    const url = document.getElementById('serverUrl').value.trim();
-    if (url) loadHospitals(url, null, false);
-    else flash('Enter a Server IP & Port first.', false);
-  });
-  document.getElementById('hospitalSelect').addEventListener('change', onHospitalChange);
-
-  // ── Mode setup ────────────────────────────────────────────────────────────────
-  async function setupRegisterMode() {
-    isRegister = true;
-    document.getElementById('pageSubtitle').textContent    = 'New User Registration';
-    document.getElementById('serverSection').style.display = 'block';
-    document.getElementById('hospitalPill').style.display  = 'none';
-    document.getElementById('deptEditSection').style.display = 'none';
-    document.getElementById('btnPrimary').textContent      = 'REGISTER & START';
-    document.getElementById('btnSecondary').style.display  = 'inline-block';
-    document.getElementById('btnSecondary').title          = 'Clear form and reload server data';
-    // All user fields blank
-    clearRole();
-    // Auto-connect: load last known server URL + pre-select saved clinic + dept
-    const hint = await api.getLastServerHint();
-    if (hint && hint.serverUrl) {
-      document.getElementById('serverUrl').value = hint.serverUrl;
-      await loadHospitals(hint.serverUrl, hint.hospitalCode || null, true);
-    }
-  }
-
-  async function loadHospitalsEdit(serverUrl, preSelectCode) {
-    const sel = document.getElementById('hospitalSelectEdit');
-    if (!sel) return;
-    sel.innerHTML = '<option value="">⏳ Loading clinics…</option>';
-    sel.disabled = true;
-
-    const url = normaliseUrl(serverUrl);
     if (!url) { sel.innerHTML = '<option value="">— Enter server URL above to load —</option>'; return; }
 
     try {
@@ -522,42 +359,86 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
         ? allHospitals.find(h => String(h.hospital_code || '').toUpperCase() === String(preSelectCode || '').toUpperCase())
         : null;
       sel.value = target ? target.hospital_code : allHospitals[0].hospital_code;
-      onHospitalEditChange();
+      onHospitalChange(preSelectDept);
     } catch {
       sel.innerHTML = '<option value="">❌ Cannot reach server</option>';
+      flash('Cannot connect to server. Check the IP address and ensure the server is running.', false);
     }
   }
 
-  function onHospitalEditChange() {
-    const sel = document.getElementById('hospitalSelectEdit');
-    const code = sel ? sel.value : null;
+  function onHospitalChange(preSelectDept) {
+    const sel  = document.getElementById('hospitalSelect');
+    const code = sel.value;
+    if (!code) { verifiedHospitalCode = null; verifiedHospitalName = null; return; }
     const match = allHospitals.find(h => String(h.hospital_code || '').toUpperCase() === String(code || '').toUpperCase());
-    if (match) {
-      document.getElementById('hospitalName').textContent = match.client_name;
-      document.getElementById('hospitalCode').textContent = `Code: ${match.hospital_code}`;
+    if (match) { verifiedHospitalCode = match.hospital_code; verifiedHospitalName = match.client_name; }
+    const url = normaliseUrl(document.getElementById('serverUrl').value);
+    loadDepartments(url, code, typeof preSelectDept === 'string' ? preSelectDept : document.getElementById('departmentSelect').value);
+  }
+
+  let _deptToken = 0;
+  async function loadDepartments(serverUrl, hospitalCode, currentDept) {
+    const token = ++_deptToken;
+    const sel = document.getElementById('departmentSelect');
+    sel.innerHTML = '<option value="">None</option>';
+    sel.disabled = true;
+    if (!serverUrl || !hospitalCode) return;
+    try {
+      const resp = await fetch(`${serverUrl}/api/public/departments/${hospitalCode}`, { signal: AbortSignal.timeout(5000) });
+      if (token !== _deptToken) return;
+      if (!resp.ok) return;
+      const depts = await resp.json();
+      if (token !== _deptToken) return;
+      depts.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.name; opt.textContent = d.name;
+        sel.appendChild(opt);
+      });
+      if (currentDept) sel.value = currentDept;
+      sel.disabled = false;
+    } catch { /* departments optional */ }
+  }
+
+  // ── Server URL events — user can edit & reload ──────────────────────────────
+  document.getElementById('serverUrl').addEventListener('blur', () => {
+    const url = document.getElementById('serverUrl').value.trim();
+    if (url) loadHospitals(url, null, false);
+  });
+  document.getElementById('serverUrl').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); loadHospitals(document.getElementById('serverUrl').value, null, false); }
+  });
+  document.getElementById('btnReload').addEventListener('click', () => {
+    const url = document.getElementById('serverUrl').value.trim();
+    if (url) loadHospitals(url, null, false);
+    else flash('Enter a Server IP & Port first.', false);
+  });
+  document.getElementById('hospitalSelect').addEventListener('change', () => onHospitalChange());
+
+  // ── Mode setup ────────────────────────────────────────────────────────────────
+  async function setupRegisterMode() {
+    isRegister = true;
+    document.getElementById('pageSubtitle').textContent = 'New User Registration';
+    document.getElementById('btnPrimary').textContent   = 'REGISTER & START';
+    document.getElementById('btnSecondary').style.display = 'inline-block';
+    document.getElementById('btnSecondary').title       = 'Clear form and reload server data';
+    clearRole();
+    const hint = await api.getLastServerHint();
+    if (hint && hint.serverUrl) {
+      document.getElementById('serverUrl').value = hint.serverUrl;
+      await loadHospitals(hint.serverUrl, hint.hospitalCode || null, true);
     }
-    const url = normaliseUrl(document.getElementById('serverUrlEdit').value);
-    const currDept = document.getElementById('departmentSelectEdit').value;
-    loadDepartmentsEdit(url, code, currDept);
   }
 
   async function setupEditMode(cfg) {
     isRegister = false;
     config = cfg;
-    document.getElementById('pageSubtitle').textContent    = 'Edit User Details';
-    document.getElementById('serverSection').style.display = 'none';
-    document.getElementById('hospitalPill').style.display  = 'flex';
-    document.getElementById('deptEditSection').style.display = 'block';
-    document.getElementById('btnPrimary').textContent      = 'SAVE CHANGES';
-    document.getElementById('btnSecondary').style.display  = 'inline-block';
-    document.getElementById('btnSecondary').title          = 'Reset to last saved values';
+    document.getElementById('pageSubtitle').textContent = 'Edit User Details';
+    document.getElementById('btnPrimary').textContent   = 'SAVE CHANGES';
+    document.getElementById('btnSecondary').style.display = 'inline-block';
+    document.getElementById('btnSecondary').title       = 'Reset to last saved values';
 
-    // Clinic pill
-    document.getElementById('hospitalName').textContent = cfg.clientName || cfg.hospitalCode || '—';
-    document.getElementById('hospitalCode').textContent = cfg.hospitalCode ? `Code: ${cfg.hospitalCode}` : '—';
-
-    // Server URL (edit section)
-    document.getElementById('serverUrlEdit').value = cfg.serverUrl || '';
+    // Server URL
+    document.getElementById('serverUrl').value = cfg.serverUrl || '';
 
     // Pre-fill role + location
     if (cfg.role) { selectRole(cfg.role); setRoomValue(cfg.room_number || ''); }
@@ -574,32 +455,9 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       connEl.style.color = '#dc2626';
     }
 
-    // Load available clinics from server
-    await loadHospitalsEdit(cfg.serverUrl, cfg.hospitalCode);
+    // Load available clinics from server and pre-select saved clinic and department
+    await loadHospitals(cfg.serverUrl, cfg.hospitalCode, false, cfg.department || null);
   }
-
-  // Edit mode: "Connect" next to the Server URL - reloads clinics and departments
-  async function connectEdit() {
-    const raw = document.getElementById('serverUrlEdit').value;
-    const url = normaliseUrl(raw);
-    if (!url) { flash('Enter a Server IP & Port first.', false); return; }
-    flash('', false);
-    setBusy(true);
-    try {
-      await loadHospitalsEdit(url, config?.hospitalCode);
-      document.getElementById('serverUrlEdit').value = url;
-      flash('✅ Connected. Loaded clinics from server.', true);
-    } catch (e) {
-      flash('Cannot connect to server: ' + e.message, false);
-    } finally {
-      setBusy(false);
-    }
-  }
-  document.getElementById('btnConnectEdit').addEventListener('click', connectEdit);
-  document.getElementById('hospitalSelectEdit').addEventListener('change', onHospitalEditChange);
-  document.getElementById('serverUrlEdit').addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); connectEdit(); }
-  });
 
   // ── Init: decide mode based on whether config exists ─────────────────────────
   async function init() {
@@ -611,23 +469,21 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     }
   }
 
-  // Also handle config pushed from main process (edit mode opened via tray)
+  // Also handle config pushed from main process
   api.onClientConfig(cfg => {
     if (cfg && cfg.token) setupEditMode(cfg);
   });
 
-  // ── Reset button — clears form and reloads server data ───────────────────────
+  // ── Reset button ─────────────────────────────────────────────────────────────
   document.getElementById('btnSecondary').addEventListener('click', async () => {
     if (isRegister) {
-      // Register mode: wipe user fields + reload server data from hint
       document.getElementById('flash').style.display = 'none';
       await setupRegisterMode();
       flash('↺ Form reset', true);
     } else if (config) {
-      // Edit mode: restore saved values
       if (config.role) { selectRole(config.role); setRoomValue(config.room_number || ''); }
-      document.getElementById('serverUrlEdit').value = config.serverUrl    || '';
-      loadDepartmentsEdit(config.serverUrl, config.hospitalCode, config.department || '');
+      document.getElementById('serverUrl').value = config.serverUrl || '';
+      await loadHospitals(config.serverUrl, config.hospitalCode, false, config.department || null);
       flash('↺ Reset to saved values', true);
     }
   });
@@ -696,14 +552,14 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
   async function doSave() {
     if (!config) return;
 
-    let serverUrl = normaliseUrl(document.getElementById('serverUrlEdit').value);
+    let serverUrl = normaliseUrl(document.getElementById('serverUrl').value);
     if (!serverUrl) { flash('Server URL is required', false); return; }
 
-    const selHosp = document.getElementById('hospitalSelectEdit');
+    const selHosp = document.getElementById('hospitalSelect');
     const hospital_code = (selHosp && selHosp.value) ? selHosp.value : config.hospitalCode;
     if (!hospital_code) { flash('Please select a clinic from the dropdown.', false); return; }
 
-    const department = document.getElementById('departmentSelectEdit').value || null;
+    const department = document.getElementById('departmentSelect').value || null;
 
     const err = roomError();
     if (err) { flash(err, false); if (!selectedRole) shakeRoles(); return; }
@@ -763,80 +619,56 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       });
       let resp = await put();
       if (resp.status === 401) {
-        // Clinic was deleted/recreated or token invalid: re-register automatically
-        const regResp = await fetch(`${serverUrl}/api/client/register`, {
-          method : 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body   : JSON.stringify({
-            hospital_code,
-            room_number,
-            role: selectedRole,
-            device_id: deviceId,
-            department,
-          }),
-          signal: AbortSignal.timeout(10000),
-        });
-        const regData = await regResp.json();
-        if (regResp.ok && regData.token) {
-          const newConfig = {
-            ...config,
-            serverUrl,
-            hospitalCode: regData.hospitalCode || hospital_code,
-            clientName  : regData.clientName || clientName,
-            room_number, user_name,
-            role: selectedRole, department,
-            deviceId,
-            token: regData.token,
-          };
-          config = newConfig;
-          await api.settingsUpdated(newConfig);
-          flash('✅ Profile updated and re-registered successfully!', true);
-          return;
-        } else {
-          flash('This clinic no longer exists on the server. Please select a valid clinic.', false);
+        // Token was cleared or revoked on server — re-register with saved credentials
+        const re = await api.refreshRegistration(serverUrl);
+        if (re.gone) {
+          flash('This clinic was removed or reset on the server. Please select a clinic and click Save.', false);
           return;
         }
+        if (re.ok) {
+          const fresh = await api.getConfig();
+          if (fresh && fresh.token) { config = fresh; resp = await put(); }
+        }
       }
-      const data = await resp.json();
-      if (!resp.ok) { flash(data.error || 'Update failed', false); return; }
-
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        flash(d.error || 'Failed to save changes on server', false);
+        return;
+      }
       const newConfig = {
         ...config,
         serverUrl,
         hospitalCode: hospital_code,
-        clientName  : clientName,
-        user_name, room_number,
-        role: selectedRole, department,
-        token: data.token || config.token,
+        clientName,
+        room_number,
+        user_name,
+        role: selectedRole,
+        department,
       };
       config = newConfig;
       await api.settingsUpdated(newConfig);
-      flash('✅ Profile updated successfully!', true);
+      flash('✅ Changes saved successfully!', true);
     } catch {
-      flash(`Cannot connect to ${serverUrl}. Check the Server URL and that the server is running.`, false);
+      flash('Cannot reach server. Changes could not be saved.', false);
     } finally {
       setBusy(false);
     }
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────────
-  function setBusy(on) {
-    document.getElementById('btnPrimary').disabled   = on;
-    document.getElementById('btnSecondary').disabled = on;
-    const reload = document.getElementById('btnReload');
-    if (reload) reload.disabled = on;
-    const connectEditBtn = document.getElementById('btnConnectEdit');
-    if (connectEditBtn) connectEditBtn.disabled = on;
-    document.getElementById('spinner').style.display = on ? 'block' : 'none';
-  }
-
+  // ── Helpers ──────────────────────────────────────────────────────────────────
   function flash(msg, ok) {
     const el = document.getElementById('flash');
+    if (!msg) { el.style.display = 'none'; return; }
     el.textContent = msg;
     el.className = 'flash ' + (ok ? 'ok' : 'err');
-    el.style.display = msg ? 'block' : 'none';
-    if (msg) el.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    if (ok) setTimeout(() => el.style.display = 'none', 3000);
+    el.style.display = 'block';
+  }
+
+  function setBusy(busy) {
+    document.getElementById('btnPrimary').disabled   = busy;
+    document.getElementById('btnSecondary').disabled = busy;
+    document.getElementById('btnReload').disabled    = busy;
+    document.getElementById('spinner').style.display  = busy ? 'block' : 'none';
   }
 
   init();
