@@ -958,7 +958,7 @@ function setStopFlag(on) {
 }
 setStopFlag(false);   // every normal start clears a previous deliberate-quit marker
 
-function scheduleAutoReactivate(delaySec = 300) {
+function scheduleAutoReactivate(delaySec = 180) {
   try {
     const { spawn } = require('child_process');
     const exe = process.execPath;
@@ -1009,7 +1009,7 @@ if ! pgrep -x "$APP_NAME" > /dev/null 2>&1; then
     NOW=$(date +%s)
     MTIME=$(stat -f %m "$FLAG" 2>/dev/null || echo 0)
     DIFF=$((NOW - MTIME))
-    if [ "$DIFF" -lt 300 ]; then
+    if [ "$DIFF" -lt 180 ]; then
       RESTART=0
     else
       rm -f "$FLAG"
@@ -1052,14 +1052,14 @@ function quitWithConfirm() {
     type: 'warning',
     title: 'Panic Alarm Client',
     message: 'Quit Panic Alarm Client?',
-    detail: 'While Panic Alarm is closed you cannot send or receive emergency alarms on this computer.\n\nFor safety, Panic Alarm will automatically reactivate in 5 minutes.',
+    detail: 'While Panic Alarm is closed you cannot send or receive emergency alarms on this computer.\n\nFor safety, Panic Alarm will automatically reactivate in 3 minutes.',
     buttons: ['Keep Running', 'Quit'],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
   });
   if (choice === 1) {
-    scheduleAutoReactivate(300);
+    scheduleAutoReactivate(180);
     setStopFlag(true);
     isQuitting = true;
     app.quit();

@@ -342,8 +342,8 @@ function confirmStop() {
     title: 'Panic Alarm Server',
     message: remote ? 'Close the Panic Alarm tray application?' : 'Quit the Panic Alarm Server application?',
     detail: remote
-      ? 'The Panic Alarm server itself keeps running in the background, so alarms still work. Only this tray icon is closed.\n\nFor safety, this tray icon will automatically reactivate in 5 minutes.'
-      : 'While the application is closed, NO panic alarms can be sent or received by any client.\n\nFor safety, the server will automatically reactivate in 5 minutes.',
+      ? 'The Panic Alarm server itself keeps running in the background, so alarms still work. Only this tray icon is closed.\n\nFor safety, this tray icon will automatically reactivate in 3 minutes.'
+      : 'While the application is closed, NO panic alarms can be sent or received by any client.\n\nFor safety, the server will automatically reactivate in 3 minutes.',
     buttons: remote ? ['Keep Open', 'Close Tray'] : ['Keep Running', 'Quit Application'],
     defaultId: 0,
     cancelId: 0,
@@ -353,7 +353,7 @@ function confirmStop() {
 }
 const stopWithConfirm = () => {
   if (confirmStop()) {
-    scheduleAutoReactivate(300);
+    scheduleAutoReactivate(180);
     global.__stopServerApp();
   }
 };
@@ -425,7 +425,7 @@ function setStopFlag(on) {
 }
 setStopFlag(false);   // every normal start clears a previous deliberate-stop marker
 
-function scheduleAutoReactivate(delaySec = 300) {
+function scheduleAutoReactivate(delaySec = 180) {
   try {
     const { spawn } = require('child_process');
     const exe = process.execPath;
@@ -476,7 +476,7 @@ if ! pgrep -x "$APP_NAME" > /dev/null 2>&1; then
     NOW=$(date +%s)
     MTIME=$(stat -f %m "$FLAG" 2>/dev/null || echo 0)
     DIFF=$((NOW - MTIME))
-    if [ "$DIFF" -lt 300 ]; then
+    if [ "$DIFF" -lt 180 ]; then
       RESTART=0
     else
       rm -f "$FLAG"
