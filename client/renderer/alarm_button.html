@@ -48,13 +48,14 @@ html, body {
 }
 .btn-alert.status .btn-label    { font-size: 15px; }
 .btn-alert.status .btn-sublabel { font-size: 13px; }
-.btn-alert.status .btn-detail   { font-size: 7.5px; font-weight: 700; max-width: 74px; margin-top: 2px; line-height: 1.1; }
+.btn-alert.status .btn-detail   { font-size: 8.5px; font-weight: 700; max-width: 76px; margin-top: 2px; line-height: 1.1; }
 
-/* Idle Warning when no recipients are available (only shown when not armed and not in status) */
+/* Idle Warning (only shown when not armed and not in status) */
+.btn-alert.has-warning:not(.armed):not(.status) .btn-idle-warning,
 .btn-alert.no-receivers:not(.armed):not(.status) .btn-idle-warning {
-  display: block; color: #ffffff; font-weight: 800; font-size: 8px; line-height: 1.15;
-  text-align: center; text-transform: uppercase; max-width: 74px; letter-spacing: 0.2px;
-  text-shadow: 0 0 3px #000, 0 0 3px #000;
+  display: block; color: #ffffff; font-weight: 800; font-size: 11px; line-height: 1.18;
+  text-align: center; text-transform: uppercase; max-width: 78px; letter-spacing: 0.3px;
+  text-shadow: 0 0 4px #000, 0 0 4px #000, 0 0 2px #000;
 }
 
 /* "TAP AGAIN!" text: appears immediately on first tap and stays while armed (3 s) */
@@ -127,17 +128,27 @@ html, body {
   api.getConfig().then(applyConfig);
   api.onClientConfig(applyConfig);
 
-  // ── Peer Status: Warn when no other recipients are online ─────────
-  let receiversCount = null;
+  // ── Peer & Server Status: Warn when server unavailable or no recipients ─────────
+  let peerState = null;
+
   function updateIdleState() {
     const btn = document.getElementById('btnAlert');
     const warningEl = document.getElementById('btnIdleWarning');
-    if (receiversCount === 0) {
-      btn.classList.add('no-receivers');
-      warningEl.innerHTML = 'NO RECIPIENTS<br>AVAILABLE';
+
+    if (!peerState || peerState.serverUnavailable) {
+      btn.classList.add('has-warning');
+      warningEl.innerHTML = 'SERVER<br>OFFLINE';
+      btn.title = 'Panic Alarm server is unreachable · Click to try sending';
+    } else if (peerState.serverAwaitingLogin) {
+      btn.classList.add('has-warning');
+      warningEl.innerHTML = 'SERVER<br>NOT READY';
+      btn.title = 'Panic Alarm server is running but awaiting administrator sign-in';
+    } else if (peerState.receiversAvailable === 0) {
+      btn.classList.add('has-warning');
+      warningEl.innerHTML = 'NO PEERS<br>ONLINE';
       btn.title = 'No other client stations are online to receive alarms · Click to arm';
     } else {
-      btn.classList.remove('no-receivers');
+      btn.classList.remove('has-warning');
       warningEl.textContent = '';
       btn.title = 'Click to arm · Click again to send PANIC ALARM · Drag to move';
     }
@@ -145,10 +156,8 @@ html, body {
 
   if (api.onPeerStatus) {
     api.onPeerStatus(data => {
-      if (data && typeof data.receiversAvailable === 'number') {
-        receiversCount = data.receiversAvailable;
-        updateIdleState();
-      }
+      peerState = data || {};
+      updateIdleState();
     });
   }
 
@@ -297,7 +306,7 @@ html, body {
     // nothing the person next to the user could notice. Only a short text on the button, and the
     // button is free to be pressed again immediately.
     if (!sent || notDelivered) {
-      const detail = notDelivered ? 'No recipients available' : 'Server unreachable';
+      const detail = notDelivered ? 'No peers online' : 'Server offline';
       showStatus('NOT', 'SENT!', detail, 'fail', 3000);   // a click during these 3 s clears it and resends at once
       if (!sent && api.notifyAlarmFailure) api.notifyAlarmFailure();
       if (sent && notDelivered && api.notifyAlarmNotDelivered) api.notifyAlarmNotDelivered();

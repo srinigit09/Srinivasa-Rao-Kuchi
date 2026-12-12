@@ -530,7 +530,7 @@ let tray           = null;
 let socket         = null;   // Socket.IO connection in main process
 let isQuitting     = false;  // true once the user has quit — suppresses disconnect dialog
 let isServerReadyState = false; // true when server has reported authenticated ready state
-let lastPeerStatus = null;   // latest peer status from server (e.g. receiversAvailable)
+let lastPeerStatus = { serverUnavailable: true, totalOnline: 0, receiversAvailable: 0 };   // latest peer & server status
 
 // ── Single instance lock — prevents multiple tray icons ──────────────────────
 // Identifies THIS build/install (read once at startup, so a running old process keeps its old id
@@ -657,15 +657,27 @@ function connectSocket(config) {
   });
 
   socket.on('peer_status', (data) => {
-    lastPeerStatus = data;
+    lastPeerStatus = {
+      ...(data || {}),
+      serverUnavailable: false,
+      serverAwaitingLogin: !isServerReadyState,
+    };
     if (alarmButton && !alarmButton.isDestroyed()) {
-      alarmButton.webContents.send('peer-status', data);
+      alarmButton.webContents.send('peer-status', lastPeerStatus);
     }
   });
 
   socket.on('server_state', (state) => {
     console.log('[Socket] Server readiness state:', state);
     isServerReadyState = !!(state && state.ready);
+    lastPeerStatus = {
+      ...(lastPeerStatus || {}),
+      serverUnavailable: false,
+      serverAwaitingLogin: !isServerReadyState,
+    };
+    if (alarmButton && !alarmButton.isDestroyed()) {
+      alarmButton.webContents.send('peer-status', lastPeerStatus);
+    }
     if (isServerReadyState) {
       clearReminders();
       rebuildTrayMenu(config, 'connected');
@@ -685,7 +697,7 @@ function connectSocket(config) {
     markOutageStart();
     console.log(`[Socket] Disconnected from server (${reason}) — retrying automatically in background...`);
     isServerReadyState = false;
-    lastPeerStatus = { totalOnline: 1, receiversAvailable: 0 };
+    lastPeerStatus = { serverUnavailable: true, totalOnline: 0, receiversAvailable: 0 };
     if (alarmButton && !alarmButton.isDestroyed()) {
       alarmButton.webContents.send('peer-status', lastPeerStatus);
     }
@@ -699,6 +711,10 @@ function connectSocket(config) {
     markOutageStart();
     console.log('[Socket] Connection attempt error:', err.message, '— will keep retrying...');
     isServerReadyState = false;
+    lastPeerStatus = { serverUnavailable: true, totalOnline: 0, receiversAvailable: 0 };
+    if (alarmButton && !alarmButton.isDestroyed()) {
+      alarmButton.webContents.send('peer-status', lastPeerStatus);
+    }
     rebuildTrayMenu(config, 'disconnected');
     notifyClientUser('disconnected', 'Panic Alarm Server Unavailable', `Panic Alarm Server at ${config.serverUrl} is currently unreachable. Reconnecting automatically in background...`);
     startReminders('Panic Alarm NOT available', `Cannot reach the Panic Alarm Server at ${config.serverUrl}. Alarms cannot be sent or received. Still retrying...`);
