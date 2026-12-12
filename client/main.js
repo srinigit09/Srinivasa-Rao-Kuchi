@@ -809,6 +809,7 @@ function createAlarmButton(config) {
     }
   });
   alarmButton.on('closed', () => {
+    if (tooltipWindow && !tooltipWindow.isDestroyed()) tooltipWindow.hide();
     alarmButton = null;
     rebuildTrayMenu(loadConfig(), socket?.connected || false);
   });
@@ -1060,6 +1061,7 @@ fi
 }
 
 function quitWithConfirm() {
+  if (app.focus) app.focus({ steal: true });
   const choice = dialog.showMessageBoxSync({
     type: 'warning',
     title: 'Panic Alarm Client',
@@ -1206,9 +1208,63 @@ ipcMain.on('alarm-delivery-failed', () => {
 
 // Drag the frameless alarm button
 ipcMain.on('move-alarm-window', (_, { dx, dy }) => {
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) tooltipWindow.hide();
   if (!alarmButton || alarmButton.isDestroyed()) return;
   const [x, y] = alarmButton.getPosition();
   alarmButton.setPosition(x + dx, y + dy);
+});
+
+// ── Floating Button Tooltip Window ─────────────────────────────────────────────
+let tooltipWindow = null;
+function createTooltipWindow() {
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) return tooltipWindow;
+  tooltipWindow = new BrowserWindow({
+    width: 320, height: 38,
+    frame: false, transparent: true,
+    alwaysOnTop: true, resizable: false, skipTaskbar: true,
+    focusable: false, show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false,
+    },
+  });
+  tooltipWindow.setMenu(null);
+  tooltipWindow.setIgnoreMouseEvents(true);
+  tooltipWindow.loadFile(path.join(__dirname, 'renderer', 'tooltip.html'));
+  return tooltipWindow;
+}
+
+ipcMain.on('show-button-tooltip', (_e, text) => {
+  if (!text || !alarmButton || alarmButton.isDestroyed()) {
+    if (tooltipWindow && !tooltipWindow.isDestroyed()) tooltipWindow.hide();
+    return;
+  }
+  const tip = createTooltipWindow();
+  const btnBounds = alarmButton.getBounds();
+  const primaryDisplay = screen.getDisplayMatching(btnBounds);
+  const workArea = primaryDisplay.workArea;
+
+  const tipW = 320;
+  const tipH = 38;
+  let tipX = Math.round(btnBounds.x + (btnBounds.width - tipW) / 2);
+  let tipY = btnBounds.y - tipH - 4;
+
+  if (tipY < workArea.y) {
+    tipY = btnBounds.y + btnBounds.height + 4;
+  }
+  tipX = Math.max(workArea.x + 4, Math.min(tipX, workArea.x + workArea.width - tipW - 4));
+
+  tip.setBounds({ x: tipX, y: tipY, width: tipW, height: tipH });
+  tip.setAlwaysOnTop(true, 'screen-saver');
+  tip.webContents.send('set-tooltip-text', text);
+  tip.showInactive();
+});
+
+ipcMain.on('hide-button-tooltip', () => {
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) {
+    tooltipWindow.hide();
+  }
 });
 
 // ── Alert button colour ────────────────────────────────────────────────────────

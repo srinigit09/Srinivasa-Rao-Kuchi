@@ -129,6 +129,7 @@ html, body {
 
   // ── Peer & Server Status: Warn when server unavailable or no recipients ─────────
   let peerState = null;
+  let currentWarningTooltip = '';
 
   function updateIdleState() {
     const btn = document.getElementById('btnAlert');
@@ -137,17 +138,28 @@ html, body {
     if (!peerState || peerState.serverUnavailable || peerState.serverAwaitingLogin) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>NOT READY';
-      btn.title = 'Ensure server is running and check IP address';
+      currentWarningTooltip = 'Ensure server is running and check IP address';
     } else if (peerState.receiversAvailable === 0) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'NO PEERS<br>ONLINE';
-      btn.title = 'No other client stations are online to receive alarms';
+      currentWarningTooltip = 'No other client stations are online to receive alarms';
     } else {
       btn.classList.remove('has-warning');
       warningEl.textContent = '';
-      btn.title = '';
+      currentWarningTooltip = '';
+      if (api.hideTooltip) api.hideTooltip();
     }
   }
+
+  const btnAlertEl = document.getElementById('btnAlert');
+  btnAlertEl.addEventListener('mouseenter', () => {
+    if (currentWarningTooltip && !armed && !isFiring && !sentSolidTimer) {
+      if (api.showTooltip) api.showTooltip(currentWarningTooltip);
+    }
+  });
+  btnAlertEl.addEventListener('mouseleave', () => {
+    if (api.hideTooltip) api.hideTooltip();
+  });
 
   // Request peer & server status immediately on load
   if (api.getPeerStatus) {
@@ -190,6 +202,7 @@ html, body {
   let dragging = false, dragX = 0, dragY = 0, moved = false;
 
   document.getElementById('btnAlert').addEventListener('mousedown', e => {
+    if (api.hideTooltip) api.hideTooltip();
     if (e.button !== 0 || isFiring) return;
     dragging = true; moved = false;
     dragX = e.screenX; dragY = e.screenY;
@@ -247,6 +260,7 @@ html, body {
   }
 
   function arm() {
+    if (api.hideTooltip) api.hideTooltip();
     clearStatus();
     armed = true;
     document.getElementById('btnAlert').classList.add('armed');

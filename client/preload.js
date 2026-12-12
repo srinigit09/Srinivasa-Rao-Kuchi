@@ -26,4 +26,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onSolidChange   : (cb)  => ipcRenderer.on('alert-solid-change',  (_, d) => cb(d)),
   onPanicHotkey   : (cb)  => ipcRenderer.on('panic-hotkey',        () => cb()),
   onPeerStatus    : (cb)  => ipcRenderer.on('peer-status',         (_, d) => cb(d)),
+  showTooltip     : (txt) => ipcRenderer.send('show-button-tooltip', txt),
+  hideTooltip     : ()    => ipcRenderer.send('hide-button-tooltip'),
+  onTooltipText   : (cb)  => ipcRenderer.on('set-tooltip-text',    (_, t) => cb(t)),
 });
