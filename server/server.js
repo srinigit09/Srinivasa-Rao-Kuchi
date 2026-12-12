@@ -580,14 +580,14 @@ function cleanLocation(v) {
 // email_logs = e-mail every alarm to the clinic address(es); email_reports = e-mail the monthly report to them
 app.post('/api/admin/clients', requireAdmin, (req, res) => {
   const { client_name, hospital_code, system_limit = 100, email = null, email_logs = 0, email_reports = 0, location = null } = req.body || {};
-  if (!client_name || !hospital_code)
-    return res.status(400).json({ error: 'client_name and hospital_code required' });
+  if (!client_name || !hospital_code || !location || !String(location).trim())
+    return res.status(400).json({ error: 'Clinic name, clinic code, and location are required' });
   const limit = parseLimit(system_limit);
   if (!limit) return res.status(400).json({ error: 'System Limit must be a whole number from 1 to 10000' });
   const mail = cleanClinicEmail(email);
   if (mail.error) return res.status(400).json({ error: mail.error });
   const loc = cleanLocation(location);
-  if (loc.error) return res.status(400).json({ error: loc.error });
+  if (loc.error || !loc.value) return res.status(400).json({ error: loc.error || 'Location is required' });
   try {
     const code = hospital_code.trim().toUpperCase();
     const r = createClient.run(
@@ -614,7 +614,7 @@ app.put('/api/admin/clients/:id', requireAdmin, (req, res) => {
   const mail = email !== undefined ? cleanClinicEmail(email) : { value: c.email };
   if (mail.error) return res.status(400).json({ error: mail.error });
   const loc = location !== undefined ? cleanLocation(location) : { value: c.location };
-  if (loc.error) return res.status(400).json({ error: loc.error });
+  if (loc.error || (location !== undefined && !loc.value)) return res.status(400).json({ error: loc.error || 'Location is required' });
   const code = (hospital_code || c.hospital_code).toUpperCase();
   updateClient.run(
     client_name  || c.client_name,

@@ -69,8 +69,7 @@ html, body {
 </head>
 <body>
 <div class="wrap">
-  <button class="btn-alert" id="btnAlert"
-    title="Click to arm · Click again to send PANIC ALARM · Drag to move">
+  <button class="btn-alert" id="btnAlert">
     <div class="btn-idle-warning" id="btnIdleWarning"></div>
     <div class="btn-label"    id="btnLabel"></div>
     <div class="btn-sublabel" id="btnSub"></div>
@@ -135,14 +134,10 @@ html, body {
     const btn = document.getElementById('btnAlert');
     const warningEl = document.getElementById('btnIdleWarning');
 
-    if (!peerState || peerState.serverUnavailable) {
-      btn.classList.add('has-warning');
-      warningEl.innerHTML = 'SERVER<br>OFFLINE';
-      btn.title = 'Server is offline — Ensure server is running and check IP address';
-    } else if (peerState.serverAwaitingLogin) {
+    if (!peerState || peerState.serverUnavailable || peerState.serverAwaitingLogin) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>NOT READY';
-      btn.title = 'Server is awaiting administrator sign-in';
+      btn.title = 'Ensure server is running and check IP address';
     } else if (peerState.receiversAvailable === 0) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'NO PEERS<br>ONLINE';
@@ -150,7 +145,7 @@ html, body {
     } else {
       btn.classList.remove('has-warning');
       warningEl.textContent = '';
-      btn.title = 'Click to arm · Click again to send PANIC ALARM · Drag to move';
+      btn.title = '';
     }
   }
 

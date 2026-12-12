@@ -303,10 +303,10 @@ tr:hover td { background: #f8fafc; }
       <div class="nav-section">
         <div class="nav-section-label">Management</div>
         <a class="nav-link" onclick="showPage('clients')" id="nav-clients">
-          <span class="icon">🏥</span> Add Client
+          <span class="icon">🏥</span> Add Clinic
         </a>
         <a class="nav-link" onclick="showPage('clientList')" id="nav-clientList">
-          <span class="icon">📋</span> Client List
+          <span class="icon">📋</span> Clinic List
         </a>
         <a class="nav-link" onclick="showPage('departments')" id="nav-departments">
           <span class="icon">🏢</span> Locations
@@ -365,8 +365,8 @@ tr:hover td { background: #f8fafc; }
       <div class="stats-row">
         <div class="stat-card active-card" id="dash-card-alarms" onclick="dashCard('alarms')"><div class="num" id="stat-alarms">0</div><div class="lbl">Total Alarms</div></div>
         <div class="stat-card" id="dash-card-today"   onclick="dashCard('today')"><div class="num" id="stat-today">0</div><div class="lbl">Alarms Today</div></div>
-        <div class="stat-card" id="dash-card-clients" onclick="dashCard('clients')"><div class="num" id="stat-clients">0</div><div class="lbl">Registered Clients</div></div>
-        <div class="stat-card" id="dash-card-users"   onclick="dashCard('users')"><div class="num" id="stat-users">0</div><div class="lbl">Total Users</div></div>
+        <div class="stat-card" id="dash-card-clients" onclick="dashCard('clients')"><div class="num" id="stat-clients">0</div><div class="lbl">Registered Clinics</div></div>
+        <div class="stat-card" id="dash-card-users"   onclick="dashCard('users')"><div class="num" id="stat-users">0</div><div class="lbl">Registered Clients</div></div>
       </div>
 
       <!-- detail panel: alarms -->
@@ -391,7 +391,7 @@ tr:hover td { background: #f8fafc; }
 
       <!-- detail panel: clients -->
       <div id="dash-panel-clients" class="section" style="display:none">
-        <div class="section-hdr"><h3>Registered Clients</h3></div>
+        <div class="section-hdr"><h3>Registered Clinics</h3></div>
         <div class="section-body" style="padding:0">
           <table>
             <thead><tr><th>Clinic Name</th><th>Code</th><th>Location</th><th>Users</th><th>Limit</th><th>Added</th></tr></thead>
@@ -412,25 +412,25 @@ tr:hover td { background: #f8fafc; }
       </div>
     </div>
 
-    <!-- ADD CLIENT -->
+    <!-- ADD CLINIC -->
     <div class="tab-content" id="page-clients">
-      <!-- Hero banner: Client Name + Alarm Management System -->
+      <!-- Hero banner: Clinic Registration + Alarm Management System -->
       <div class="client-hero">
         <div class="hero-sub">Alarm Management System</div>
-        <h1>Client Name</h1>
+        <h1>Clinic Registration</h1>
         <p style="margin-top:6px;font-size:13px;color:rgba(255,255,255,.7)">Register a new clinic in the system</p>
       </div>
 
       <div class="section">
-        <div class="section-hdr"><h3>New Client Details</h3></div>
+        <div class="section-hdr"><h3>New Clinic Details</h3></div>
         <div class="section-body">
           <div class="form-grid">
-            <div class="fg"><label>Client / Clinic Name <span class="required-star">*</span></label><input type="text" id="cName" placeholder="e.g. Apollo Clinic"></div>
+            <div class="fg"><label>Clinic Name <span class="required-star">*</span></label><input type="text" id="cName" placeholder="e.g. Apollo Clinic"></div>
             <div class="fg"><label>Clinic Code <span class="required-star">*</span></label><input type="text" id="cCode" placeholder="e.g. APL001" style="text-transform:uppercase"></div>
             <div class="fg"><label>System Limit</label><input type="number" id="cLimit" value="100" min="1" max="10000"></div>
             <div class="fg">
-              <label>Location</label>
-              <input type="text" id="cLocation" list="locationOptions" maxlength="100" placeholder="Pick an existing one or type a new one" autocomplete="off">
+              <label>Location <span class="required-star">*</span></label>
+              <input type="text" id="cLocation" list="locationOptions" maxlength="100" placeholder="e.g. Building A, Floor 2" autocomplete="off">
               <datalist id="locationOptions"></datalist>
             </div>
           </div>
@@ -449,7 +449,7 @@ tr:hover td { background: #f8fafc; }
               <div class="checkbox-row"><input type="checkbox" id="cEmailReports"> E-mail monthly report</div>
             </div>
             <div class="fg" style="display:flex;align-items:flex-end">
-              <button class="btn btn-primary" id="btnAddClient" style="width:100%">➕ Add Client</button>
+              <button class="btn btn-primary" id="btnAddClient" style="width:100%">➕ Add Clinic</button>
             </div>
           </div>
           <p style="margin-top:14px;font-size:12px;color:#94a3b8">
@@ -459,15 +459,15 @@ tr:hover td { background: #f8fafc; }
       </div>
     </div>
 
-    <!-- CLIENT LIST -->
+    <!-- CLINIC LIST -->
     <div class="tab-content" id="page-clientList">
-      <div class="page-title">Client List</div>
-      <div class="page-sub">All registered clinics — click a name to manage its users</div>
+      <div class="page-title">Clinic List</div>
+      <div class="page-sub">All registered clinics — click a name to manage its clients</div>
       <div class="section">
         <div class="section-body" style="padding:0">
           <table>
-            <thead><tr><th>Clinic Name (Code)</th><th>Location</th><th>Users</th><th>Email</th><th>Automatic E-mail</th><th>Limit</th><th>Added</th><th style="text-align:right">Actions</th></tr></thead>
-            <tbody id="clientsTableBody"><tr class="empty-row"><td colspan="8">No clients yet</td></tr></tbody>
+            <thead><tr><th>Clinic Name (Code)</th><th>Location</th><th>Clients</th><th>Email</th><th>Automatic E-mail</th><th>Limit</th><th>Added</th><th style="text-align:right">Actions</th></tr></thead>
+            <tbody id="clientsTableBody"><tr class="empty-row"><td colspan="8">No clinics yet</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -838,7 +838,7 @@ tr:hover td { background: #f8fafc; }
           <div class="fg"><label>Also e-mail EVERY alarm of every clinic to (up to 5, comma separated — leave empty for none)</label>
             <input type="text" id="esAlarmTo" placeholder="security@clinic.org" autocomplete="off">
           </div>
-          <p class="es-note">This address is saved together with the account when you press <b>Save</b> above. Per clinic, turn on <b>E-mail every alarm</b> and <b>E-mail monthly report</b> in Add / Edit Client. Both are off by default, so nothing is e-mailed until you choose. You can always send a report yourself from Reports or Alarm Logs → Email.</p>
+          <p class="es-note">This address is saved together with the account when you press <b>Save</b> above. Per clinic, turn on <b>E-mail every alarm</b> and <b>E-mail monthly report</b> in Add / Edit Clinic. Both are off by default, so nothing is e-mailed until you choose. You can always send a report yourself from Reports or Alarm Logs → Email.</p>
         </div>
       </div>
     </div>
@@ -893,15 +893,15 @@ tr:hover td { background: #f8fafc; }
 
 <div class="modal-bg" id="editClientModal">
   <div class="modal">
-    <div class="modal-title">Edit Client</div>
+    <div class="modal-title">Edit Clinic</div>
     <input type="hidden" id="ecId">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
-      <div class="fg" style="grid-column:1/-1"><label>Client / Clinic Name</label><input type="text" id="ecName"></div>
-      <div class="fg"><label>Clinic Code</label><input type="text" id="ecCode" style="text-transform:uppercase"></div>
+      <div class="fg" style="grid-column:1/-1"><label>Clinic Name <span class="required-star">*</span></label><input type="text" id="ecName"></div>
+      <div class="fg"><label>Clinic Code <span class="required-star">*</span></label><input type="text" id="ecCode" style="text-transform:uppercase"></div>
       <div class="fg"><label>System Limit</label><input type="number" id="ecLimit" min="1"></div>
       <div class="fg" style="grid-column:1/-1">
-        <label>Location</label>
-        <input type="text" id="ecLocation" list="locationOptions" maxlength="100" placeholder="Pick an existing one or type a new one" autocomplete="off">
+        <label>Location <span class="required-star">*</span></label>
+        <input type="text" id="ecLocation" list="locationOptions" maxlength="100" placeholder="e.g. Building A, Floor 2" autocomplete="off">
       </div>
       <div class="fg" style="grid-column:1/-1">
         <label>Contact Email(s) — up to 5, comma separated</label>
@@ -1315,7 +1315,7 @@ function initDashClear() {
   });
 }
 
-// ── Add Client ─────────────────────────────────────────────────
+// ── Add Clinic ─────────────────────────────────────────────────
 function initAddClient() {
   document.getElementById('btnAddClient').addEventListener('click', async () => {
     const name     = document.getElementById('cName').value.trim();
@@ -1324,15 +1324,14 @@ function initAddClient() {
     const email    = document.getElementById('cEmail').value.trim() || null;
     const eLogs    = document.getElementById('cEmailLogs').checked ? 1 : 0;
     const eReps    = document.getElementById('cEmailReports').checked ? 1 : 0;
-    const location = document.getElementById('cLocation').value || null;
-    if (!name || !code) { flash('Client name and clinic code are required', false); return; }
+    const location = document.getElementById('cLocation').value.trim() || null;
+    if (!name || !code || !location) { flash('Clinic name, clinic code, and location are required', false); return; }
     const r = await api('POST', '/api/admin/clients', { client_name: name, hospital_code: code, system_limit: parseInt(limit), email, email_logs: eLogs, email_reports: eReps, location });
     if (r.error) { flash(r.error, false); return; }
-    flash('✅ Client added: ' + name, true);
-    ['cName','cCode','cEmail'].forEach(id => document.getElementById(id).value = '');
+    flash('✅ Clinic added: ' + name, true);
+    ['cName','cCode','cEmail','cLocation'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('cEmailLogs').checked = false;
     document.getElementById('cEmailReports').checked = false;
-    document.getElementById('cLocation').value = '';
     loadLocationDropdown(null);   // a location typed above is now saved; offer it next time
   });
 }
@@ -1370,7 +1369,7 @@ async function loadClients() {
   const tbody = document.getElementById('clientsTableBody');
   if (!Array.isArray(data) || !data.length) {
     clientCache.clear();
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No clients registered yet — use "Add Client".</td></tr>'; return;
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No clinics registered yet — use "Add Clinic".</td></tr>'; return;
   }
   clientCache.clear();
   data.forEach(c => clientCache.set(c.id, c));
@@ -1420,17 +1419,18 @@ function initSaveClient() {
     const email    = document.getElementById('ecEmail').value.trim() || null;
     const eLogs    = document.getElementById('ecEmailLogs').checked ? 1 : 0;
     const eReps    = document.getElementById('ecEmailReports').checked ? 1 : 0;
-    const location = document.getElementById('ecLocation').value || null;
+    const location = document.getElementById('ecLocation').value.trim() || null;
+    if (!name || !code || !location) { flash('Clinic name, clinic code, and location are required', false); return; }
     const r = await api('PUT', `/api/admin/clients/${id}`, { client_name: name, hospital_code: code, system_limit: parseInt(limit), email, email_logs: eLogs, email_reports: eReps, location });
     if (r.error) { flash(r.error, false); return; }
-    flash('✅ Client updated', true);
+    flash('✅ Clinic updated', true);
     closeModal('editClientModal');
     loadClients();
   });
 }
 
 async function deleteClient(id, name) {
-  if (!confirm(`Delete client "${name}"?\n\nAll associated users will be removed.`)) return;
+  if (!confirm(`Delete clinic "${name}"?\n\nAll associated clients will be removed.`)) return;
   const r = await api('DELETE', `/api/admin/clients/${id}`);
   flash(r.error ? r.error : '✅ ' + r.message, !r.error);
   loadClients();
