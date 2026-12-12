@@ -1150,6 +1150,7 @@ function rebuildTrayMenu(config, state) {
 //  IPC HANDLERS
 // ═══════════════════════════════════════════════════════════════════════════════
 ipcMain.handle('get-config',           () => withUserButtonPrefs(loadConfig()));
+ipcMain.handle('get-peer-status',      () => lastPeerStatus);
 ipcMain.handle('get-current-alarm',    () => activeAlarmData);
 // Alert popup reports its content height so the window can fit it exactly
 ipcMain.on('resize-alert', (_e, h) => {

@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getConfig           : ()      => ipcRenderer.invoke('get-config'),
+  getPeerStatus       : ()      => ipcRenderer.invoke('get-peer-status'),
   getCurrentAlarm     : ()      => ipcRenderer.invoke('get-current-alarm'),
   getDeviceId         : ()      => ipcRenderer.invoke('get-device-id'),
   refreshRegistration : (url)   => ipcRenderer.invoke('refresh-registration', url),

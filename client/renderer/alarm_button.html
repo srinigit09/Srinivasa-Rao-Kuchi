@@ -154,6 +154,16 @@ html, body {
     }
   }
 
+  // Request peer & server status immediately on load
+  if (api.getPeerStatus) {
+    api.getPeerStatus().then(status => {
+      if (status) {
+        peerState = status;
+        updateIdleState();
+      }
+    });
+  }
+
   if (api.onPeerStatus) {
     api.onPeerStatus(data => {
       peerState = data || {};
