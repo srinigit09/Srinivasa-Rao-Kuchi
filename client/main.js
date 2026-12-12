@@ -329,6 +329,32 @@ function getLastServerHint() {
     catch { return null; }
   }
 }
+
+async function discoverServerUrl() {
+  // 1. Check saved hint or config
+  const hint = getLastServerHint();
+  if (hint && hint.serverUrl) {
+    try {
+      const r = await fetch(`${hint.serverUrl}/health`, { signal: AbortSignal.timeout(1200) });
+      if (r.ok) return hint;
+    } catch {}
+  }
+  // 2. Auto-discover server on local/intranet ports
+  const localCandidates = [
+    'http://127.0.0.1:5000', 'http://localhost:5000',
+    'http://127.0.0.1:8080', 'http://127.0.0.1:65357',
+    'http://127.0.0.1:8000', 'http://127.0.0.1:3000'
+  ];
+  for (const u of localCandidates) {
+    try {
+      const r = await fetch(`${u}/health`, { signal: AbortSignal.timeout(600) });
+      if (r.ok) {
+        return { serverUrl: u, hospitalCode: hint?.hospitalCode || '' };
+      }
+    } catch {}
+  }
+  return hint || null;
+}
 function getOrCreateDeviceId() {
   const f = path.join(CONFIG_DIR, 'device-id');
   if (fs.existsSync(f)) return fs.readFileSync(f, 'utf8').trim();
@@ -436,6 +462,12 @@ async function followServerAddress() {
     saveConfig(cfg);
     console.log(`[Address] Server moved: ${old} -> ${found}`);
     showNotification('Panic Alarm — server address updated', `The server is now at ${found} (was ${old}). Updated automatically.`);
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('client-config', withUserButtonPrefs(cfg));
+    }
+    if (setupWindow && !setupWindow.isDestroyed()) {
+      setupWindow.webContents.send('client-config', withUserButtonPrefs(cfg));
+    }
     connectSocket(cfg);
     rebuildTrayMenu(cfg, false);
   } finally {
@@ -654,6 +686,41 @@ function connectSocket(config) {
   socket.on('server_addresses', (p) => {
     lastConnectedAt = Date.now();
     rememberServerAddresses(p);
+    if (p && Array.isArray(p.urls) && p.urls.length > 0) {
+      const newPrimary = p.urls[0];
+      const currentCfg = loadConfig();
+      if (currentCfg && currentCfg.serverUrl && newPrimary && currentCfg.serverUrl !== newPrimary) {
+        console.log(`[Socket] Syncing server URL: ${currentCfg.serverUrl} -> ${newPrimary}`);
+        currentCfg.serverUrl = newPrimary;
+        saveConfig(currentCfg);
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+          settingsWindow.webContents.send('client-config', withUserButtonPrefs(currentCfg));
+        }
+        if (setupWindow && !setupWindow.isDestroyed()) {
+          setupWindow.webContents.send('client-config', withUserButtonPrefs(currentCfg));
+        }
+      }
+    }
+  });
+
+  socket.on('server_url_changed', (data) => {
+    if (!data || !data.newUrl) return;
+    console.log(`[Socket] Server URL changed event received: ${data.oldUrl} -> ${data.newUrl}`);
+    const currentCfg = loadConfig();
+    if (currentCfg) {
+      currentCfg.serverUrl = data.newUrl;
+      saveConfig(currentCfg);
+      showNotification('Panic Alarm — Server Address Updated', `The Panic Alarm Server address updated to ${data.newUrl}. Connected automatically.`);
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.webContents.send('client-config', withUserButtonPrefs(currentCfg));
+      }
+      if (setupWindow && !setupWindow.isDestroyed()) {
+        setupWindow.webContents.send('client-config', withUserButtonPrefs(currentCfg));
+      }
+      setTimeout(() => {
+        connectSocket(currentCfg);
+      }, 500);
+    }
   });
 
   socket.on('peer_status', (data) => {
@@ -1165,7 +1232,7 @@ ipcMain.handle('refresh-registration', async (_, serverUrl) => {
   const r = await ensureRegistration(true, serverUrl);
   return { ok: !!r.ok, gone: !!r.gone, config: r.ok ? (r.config || withUserButtonPrefs(loadConfig())) : null };
 });
-ipcMain.handle('get-last-server-hint', () => getLastServerHint());
+ipcMain.handle('get-last-server-hint', async () => await discoverServerUrl());
 ipcMain.handle('get-connection-status',() => ({ connected: socket?.connected || false }));
 
 // Called by setup.html after successful registration

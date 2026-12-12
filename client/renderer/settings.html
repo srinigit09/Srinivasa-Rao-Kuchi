@@ -469,8 +469,15 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     }
   }
 
-  // Also handle config pushed from main process
+  // Also handle config pushed from main process (real-time server address updates)
   api.onClientConfig(cfg => {
+    if (cfg && cfg.serverUrl) {
+      const cur = document.getElementById('serverUrl').value.trim();
+      if (cur !== cfg.serverUrl) {
+        document.getElementById('serverUrl').value = cfg.serverUrl;
+        loadHospitals(cfg.serverUrl, cfg.hospitalCode || null, false, cfg.department || null);
+      }
+    }
     if (cfg && cfg.token) setupEditMode(cfg);
   });
 

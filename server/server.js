@@ -1219,6 +1219,9 @@ async function applyNetworkConfig({ host, port }) {
     eventLog.warn(moveNow ? 'client_url_changed' : 'client_url_will_change', { from: oldUrl, to: newUrl });
     // Connected clients are told the new address NOW, before it takes effect, so they can follow by themselves
     broadcastServerAddresses(newUrls, portNum);
+    try {
+      io.emit('server_url_changed', { oldUrl, newUrl, urls: newUrls, serverId: getServerId() });
+    } catch { /* best effort */ }
   } else {
     const n = getClientUrlNotice();
     if (n && !n.applied) clearClientUrlNotice();   // the admin changed it back before restarting
