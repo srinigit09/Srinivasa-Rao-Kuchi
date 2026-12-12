@@ -337,6 +337,8 @@ global.__restartServerApp = () => {
 
 // Emergency system: stopping or restarting must be deliberate. Menu/tray actions ask first.
 function confirmStop() {
+  if (app.dock) app.dock.show();
+  if (app.focus) app.focus({ steal: true });
   const choice = dialog.showMessageBoxSync({
     type: 'warning',
     title: 'Panic Alarm Server',
@@ -349,6 +351,15 @@ function confirmStop() {
     cancelId: 0,
     noLink: true,
   });
+  if (choice !== 1) {
+    const hasVisibleWindow = (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) ||
+                            (loginWindow && !loginWindow.isDestroyed() && loginWindow.isVisible()) ||
+                            (networkWindow && !networkWindow.isDestroyed() && networkWindow.isVisible()) ||
+                            (portPromptWindow && !portPromptWindow.isDestroyed() && portPromptWindow.isVisible());
+    if (!hasVisibleWindow && app.dock) {
+      app.dock.hide();
+    }
+  }
   return choice === 1;
 }
 const stopWithConfirm = () => {
@@ -359,6 +370,8 @@ const stopWithConfirm = () => {
 };
 
 function confirmRestart() {
+  if (app.dock) app.dock.show();
+  if (app.focus) app.focus({ steal: true });
   // A saved-but-not-yet-applied address change makes this restart a client-affecting one: say so
   let notice = null;
   try { notice = serverModule && serverModule.getClientUrlNotice ? serverModule.getClientUrlNotice() : null; } catch { /* ignore */ }
@@ -375,6 +388,15 @@ function confirmRestart() {
     cancelId: 0,
     noLink: true,
   });
+  if (choice !== 1) {
+    const hasVisibleWindow = (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) ||
+                            (loginWindow && !loginWindow.isDestroyed() && loginWindow.isVisible()) ||
+                            (networkWindow && !networkWindow.isDestroyed() && networkWindow.isVisible()) ||
+                            (portPromptWindow && !portPromptWindow.isDestroyed() && portPromptWindow.isVisible());
+    if (!hasVisibleWindow && app.dock) {
+      app.dock.hide();
+    }
+  }
   return choice === 1;
 }
 const restartWithConfirm = () => {
@@ -384,6 +406,8 @@ const restartWithConfirm = () => {
 
 // ── Actions on the background server (admin only: they carry the token of the admin who is signed in) ──
 function needAdminSignIn() {
+  if (app.dock) app.dock.show();
+  if (app.focus) app.focus({ steal: true });
   dialog.showMessageBox({
     type: 'info', title: 'Panic Alarm Server',
     message: 'Sign in as administrator first.',
