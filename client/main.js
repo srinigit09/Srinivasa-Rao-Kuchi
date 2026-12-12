@@ -1232,6 +1232,11 @@ ipcMain.on('show-colour-menu', () => {
       },
     },
     { type: 'separator' },
+    { label: '✏️  Edit User Details', click: createSettingsWindow },
+    { type: 'separator' },
+    { label: 'About Us', click: () => brand.showAbout() },
+    { label: 'Contact Us', click: () => brand.showContact() },
+    { type: 'separator' },
     { label: '✖  Quit Alarm Button', click: () => {
         if (alarmButton && !alarmButton.isDestroyed()) alarmButton.close();
       }
