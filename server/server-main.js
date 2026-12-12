@@ -1160,7 +1160,7 @@ function reloadAdminWindow(port) {
     const hash = adminSessionToken ? `#adminToken=${encodeURIComponent(adminSessionToken)}` : '';
     mainWindow.loadURL(`http://${getLocalHost()}:${port || currentPort()}/admin/${hash}`).catch(() => {
       if (attemptsLeft > 0) setTimeout(() => tryLoad(attemptsLeft - 1), 1000);
-      else { try { mainWindow.close(); createLoginWindow(); } catch { /* window already gone */ } }   // never leave a blank window
+      else { try { mainWindow.close(); mainWindow = null; } catch { /* window already gone */ } }   // never leave a blank window
     });
   };
   setTimeout(() => tryLoad(6), 1500);
@@ -1351,8 +1351,10 @@ ipcMain.handle('admin-relogin', async () => ({ ok: false }));
 
 // Signing out only closes the Admin UI. The server itself keeps running (and stays active) so alarms keep working.
 ipcMain.handle('admin-logout', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
-  createLoginWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+    mainWindow = null;
+  }
   refreshMenus(true);
 });
 
@@ -1648,7 +1650,6 @@ app.on('render-process-gone', (event, webContents, details) => {
       refreshMenus(true);
     } else if (loginWindow && loginWindow.webContents === webContents) {
       loginWindow = null;
-      setTimeout(createLoginWindow, 1000);
     }
   }
 });
