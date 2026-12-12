@@ -342,8 +342,8 @@ function confirmStop() {
     title: 'Panic Alarm Server',
     message: remote ? 'Close the Panic Alarm tray application?' : 'Quit the Panic Alarm Server application?',
     detail: remote
-      ? 'The Panic Alarm server itself keeps running in the background, so alarms still work. Only this tray icon is closed.'
-      : 'While the application is closed, NO panic alarms can be sent or received by any client. Only quit if you really mean to.',
+      ? 'The Panic Alarm server itself keeps running in the background, so alarms still work. Only this tray icon is closed.\n\nFor safety, this tray icon will automatically reactivate in 5 minutes.'
+      : 'While the application is closed, NO panic alarms can be sent or received by any client.\n\nFor safety, the server will automatically reactivate in 5 minutes.',
     buttons: remote ? ['Keep Open', 'Close Tray'] : ['Keep Running', 'Quit Application'],
     defaultId: 0,
     cancelId: 0,
@@ -351,7 +351,12 @@ function confirmStop() {
   });
   return choice === 1;
 }
-const stopWithConfirm = () => { if (confirmStop()) global.__stopServerApp(); };
+const stopWithConfirm = () => {
+  if (confirmStop()) {
+    scheduleAutoReactivate(300);
+    global.__stopServerApp();
+  }
+};
 
 function confirmRestart() {
   // A saved-but-not-yet-applied address change makes this restart a client-affecting one: say so
@@ -402,17 +407,112 @@ function stopBackgroundServerWithConfirm() {
   if (choice === 1) remoteAdminAction('stop-server');
 }
 
-// Windows watchdog (watchdog.vbs) restarts the server after a crash but must NOT after a deliberate stop.
-const STOP_FLAG = process.platform === 'win32' && process.env.LOCALAPPDATA
-  ? path.join(process.env.LOCALAPPDATA, 'PanicAlarm', 'server-stopped.flag') : null;
+// ── Auto-reactivation and Watchdog (Windows & macOS) ───────────────────────────
+const STOP_FLAG = process.platform === 'win32'
+  ? path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'PanicAlarm', 'server-stopped.flag')
+  : path.join(require('os').homedir(), 'Library', 'Application Support', 'PanicAlarm', 'server-stopped.flag');
+
 function setStopFlag(on) {
   if (!STOP_FLAG) return;
   try {
-    if (on) { fs.mkdirSync(path.dirname(STOP_FLAG), { recursive: true }); fs.writeFileSync(STOP_FLAG, new Date().toISOString()); }
-    else if (fs.existsSync(STOP_FLAG)) fs.unlinkSync(STOP_FLAG);
+    if (on) {
+      fs.mkdirSync(path.dirname(STOP_FLAG), { recursive: true });
+      fs.writeFileSync(STOP_FLAG, new Date().toISOString());
+    } else if (fs.existsSync(STOP_FLAG)) {
+      fs.unlinkSync(STOP_FLAG);
+    }
   } catch { /* best effort */ }
 }
 setStopFlag(false);   // every normal start clears a previous deliberate-stop marker
+
+function scheduleAutoReactivate(delaySec = 300) {
+  try {
+    const { spawn } = require('child_process');
+    const exe = process.execPath;
+    if (!exe || !fs.existsSync(exe)) return;
+    if (process.platform === 'win32') {
+      const cmd = `timeout /t ${Math.max(10, delaySec)} /nobreak >nul && start "" "${exe}" --watchdog`;
+      const child = spawn('cmd.exe', ['/d', '/c', cmd], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      let target = exe;
+      const match = exe.match(/^(.+\.app)\/Contents\/MacOS\//);
+      if (match) target = match[1];
+      const script = `sleep ${Math.max(10, delaySec)} && open -a "${target}" --args --watchdog`;
+      const child = spawn('/bin/sh', ['-c', script], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+    }
+  } catch (e) {
+    console.warn('[AutoReactivate] Failed to schedule reactivate:', e.message);
+  }
+}
+
+function setupMacWatchdog() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const homedir = require('os').homedir();
+    const agentsDir = path.join(homedir, 'Library', 'LaunchAgents');
+    const plistPath = path.join(agentsDir, 'com.hospital.panicalarmserver.watchdog.plist');
+    fs.mkdirSync(agentsDir, { recursive: true });
+
+    let appTarget = process.execPath;
+    const match = appTarget.match(/^(.+\.app)\/Contents\/MacOS\//);
+    if (match) appTarget = match[1];
+
+    const flagPath = path.join(homedir, 'Library', 'Application Support', 'PanicAlarm', 'server-stopped.flag');
+    const script = `
+APP_NAME="PanicAlarmServer"
+FLAG="${flagPath}"
+if ! pgrep -x "$APP_NAME" > /dev/null 2>&1; then
+  RESTART=1
+  if [ -f "$FLAG" ]; then
+    NOW=$(date +%s)
+    MTIME=$(stat -f %m "$FLAG" 2>/dev/null || echo 0)
+    DIFF=$((NOW - MTIME))
+    if [ "$DIFF" -lt 300 ]; then
+      RESTART=0
+    else
+      rm -f "$FLAG"
+    fi
+  fi
+  if [ "$RESTART" -eq 1 ]; then
+    open -a "${appTarget}" --args --watchdog 2>/dev/null || true
+  fi
+fi
+`.trim();
+
+    const plistContent = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hospital.panicalarmserver.watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>${script.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>`;
+
+    fs.writeFileSync(plistPath, plistContent, 'utf8');
+    require('child_process').exec(`launchctl unload "${plistPath}" 2>/dev/null; launchctl load "${plistPath}" 2>/dev/null`, () => {});
+  } catch (e) {
+    console.warn('[Watchdog] Could not setup macOS LaunchAgent:', e.message);
+  }
+}
 
 global.__stopServerApp = () => {
   console.log('[Server] Stopping and quitting Panic Alarm Server...');
@@ -1407,6 +1507,7 @@ function startRemoteWatch() {
 
 app.whenReady().then(async () => {
   if (!gotLock) return;   // another instance owns the server — this one is quitting
+  setupMacWatchdog();
   createTray();
   setAutoLaunch(true);
   Menu.setApplicationMenu(buildAppMenu());

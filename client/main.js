@@ -670,12 +670,8 @@ function connectSocket(config) {
       // No popup on (re)connect — only record the state so a later failure is notified again
       lastNotificationType = 'connected';
     } else {
-      // Server is running but Admin is not logged in yet — do not show button
-      if (alarmButton && !alarmButton.isDestroyed()) {
-        alarmButton.close();
-      }
       rebuildTrayMenu(config, 'awaiting_login');
-      notifyClientUser('awaiting_login', 'Server Awaiting Admin Login', 'Panic Alarm server is running but awaiting administrator sign-in. Alarm button will appear once Admin logs in.');
+      notifyClientUser('awaiting_login', 'Server Awaiting Admin Login', 'Panic Alarm server is running but awaiting administrator sign-in.');
       startReminders('Panic Alarm NOT available', 'The Panic Alarm server is awaiting administrator sign-in. Alarms cannot be sent or received until it is ready.');
     }
   });
@@ -686,7 +682,6 @@ function connectSocket(config) {
     wasConnected = false;
     isServerReadyState = false;
     rebuildTrayMenu(config, 'disconnected');
-    if (alarmButton && !alarmButton.isDestroyed()) alarmButton.close();
     if (shell && shell.beep) shell.beep();
     notifyClientUser('disconnected', 'Panic Alarm Server Unavailable', `Cannot connect to Panic Alarm Server at ${config.serverUrl}. Reconnecting automatically...`);
     startReminders('Panic Alarm NOT available', `Cannot reach the Panic Alarm Server at ${config.serverUrl}. Alarms cannot be sent or received. Still retrying...`);
@@ -697,7 +692,6 @@ function connectSocket(config) {
     console.log('[Socket] Connection attempt error:', err.message, '— will keep retrying...');
     isServerReadyState = false;
     rebuildTrayMenu(config, 'disconnected');
-    if (alarmButton && !alarmButton.isDestroyed()) alarmButton.close();
     notifyClientUser('disconnected', 'Panic Alarm Server Unavailable', `Panic Alarm Server at ${config.serverUrl} is currently unreachable. Reconnecting automatically in background...`);
     startReminders('Panic Alarm NOT available', `Cannot reach the Panic Alarm Server at ${config.serverUrl}. Alarms cannot be sent or received. Still retrying...`);
   });
@@ -925,33 +919,136 @@ function createTray(config) {
       alarmButton.focus();
     }
   });
+
+  tray.on('double-click', () => {
+    createSettingsWindow();
+  });
 }
 
-// Emergency system: closing must be deliberate, so quitting from the tray asks first.
-// Windows watchdog (watchdog.vbs) restarts the app after a crash but must NOT after a deliberate quit.
-const STOP_FLAG = process.platform === 'win32' && process.env.LOCALAPPDATA
-  ? path.join(process.env.LOCALAPPDATA, 'PanicAlarm', 'client-stopped.flag') : null;
+// ── Auto-reactivation and Watchdog (Windows & macOS) ───────────────────────────
+const STOP_FLAG = process.platform === 'win32'
+  ? path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'PanicAlarm', 'client-stopped.flag')
+  : path.join(require('os').homedir(), 'Library', 'Application Support', 'PanicAlarm', 'client-stopped.flag');
+
 function setStopFlag(on) {
   if (!STOP_FLAG) return;
   try {
-    if (on) { fs.mkdirSync(path.dirname(STOP_FLAG), { recursive: true }); fs.writeFileSync(STOP_FLAG, new Date().toISOString()); }
-    else if (fs.existsSync(STOP_FLAG)) fs.unlinkSync(STOP_FLAG);
+    if (on) {
+      fs.mkdirSync(path.dirname(STOP_FLAG), { recursive: true });
+      fs.writeFileSync(STOP_FLAG, new Date().toISOString());
+    } else if (fs.existsSync(STOP_FLAG)) {
+      fs.unlinkSync(STOP_FLAG);
+    }
   } catch { /* best effort */ }
 }
 setStopFlag(false);   // every normal start clears a previous deliberate-quit marker
 
+function scheduleAutoReactivate(delaySec = 300) {
+  try {
+    const { spawn } = require('child_process');
+    const exe = process.execPath;
+    if (!exe || !fs.existsSync(exe)) return;
+    if (process.platform === 'win32') {
+      const cmd = `timeout /t ${Math.max(10, delaySec)} /nobreak >nul && start "" "${exe}" --watchdog`;
+      const child = spawn('cmd.exe', ['/d', '/c', cmd], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      let target = exe;
+      const match = exe.match(/^(.+\.app)\/Contents\/MacOS\//);
+      if (match) target = match[1];
+      const script = `sleep ${Math.max(10, delaySec)} && open -a "${target}" --args --watchdog`;
+      const child = spawn('/bin/sh', ['-c', script], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+    }
+  } catch (e) {
+    console.warn('[AutoReactivate] Failed to schedule reactivate:', e.message);
+  }
+}
+
+function setupMacWatchdog() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const homedir = require('os').homedir();
+    const agentsDir = path.join(homedir, 'Library', 'LaunchAgents');
+    const plistPath = path.join(agentsDir, 'com.hospital.panicalarmclient.watchdog.plist');
+    fs.mkdirSync(agentsDir, { recursive: true });
+
+    let appTarget = process.execPath;
+    const match = appTarget.match(/^(.+\.app)\/Contents\/MacOS\//);
+    if (match) appTarget = match[1];
+
+    const flagPath = path.join(homedir, 'Library', 'Application Support', 'PanicAlarm', 'client-stopped.flag');
+    const script = `
+APP_NAME="PanicAlarmClient"
+FLAG="${flagPath}"
+if ! pgrep -x "$APP_NAME" > /dev/null 2>&1; then
+  RESTART=1
+  if [ -f "$FLAG" ]; then
+    NOW=$(date +%s)
+    MTIME=$(stat -f %m "$FLAG" 2>/dev/null || echo 0)
+    DIFF=$((NOW - MTIME))
+    if [ "$DIFF" -lt 300 ]; then
+      RESTART=0
+    else
+      rm -f "$FLAG"
+    fi
+  fi
+  if [ "$RESTART" -eq 1 ]; then
+    open -a "${appTarget}" --args --watchdog 2>/dev/null || true
+  fi
+fi
+`.trim();
+
+    const plistContent = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hospital.panicalarmclient.watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>${script.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>`;
+
+    fs.writeFileSync(plistPath, plistContent, 'utf8');
+    require('child_process').exec(`launchctl unload "${plistPath}" 2>/dev/null; launchctl load "${plistPath}" 2>/dev/null`, () => {});
+  } catch (e) {
+    console.warn('[Watchdog] Could not setup macOS LaunchAgent:', e.message);
+  }
+}
+
 function quitWithConfirm() {
   const choice = dialog.showMessageBoxSync({
     type: 'warning',
-    title: 'Panic Alarm',
-    message: 'Quit Panic Alarm?',
-    detail: 'While Panic Alarm is closed you cannot send or receive emergency alarms on this computer.',
+    title: 'Panic Alarm Client',
+    message: 'Quit Panic Alarm Client?',
+    detail: 'While Panic Alarm is closed you cannot send or receive emergency alarms on this computer.\n\nFor safety, Panic Alarm will automatically reactivate in 5 minutes.',
     buttons: ['Keep Running', 'Quit'],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
   });
-  if (choice === 1) { setStopFlag(true); app.quit(); }
+  if (choice === 1) {
+    scheduleAutoReactivate(300);
+    setStopFlag(true);
+    isQuitting = true;
+    app.quit();
+  }
 }
 
 function rebuildTrayMenu(config, state) {
@@ -980,12 +1077,13 @@ function rebuildTrayMenu(config, state) {
     { label: '✏️  Edit User Details', click: createSettingsWindow },
     {
       label: alarmButton && !alarmButton.isDestroyed()
-        ? '🔴  Panic Alarm: ON'
+        ? '🔴  Panic Alarm: ON (Click to focus)'
         : '▶  Show Panic Alarm',
       click: () => {
         if (!alarmButton || alarmButton.isDestroyed()) createAlarmButton(loadConfig());
+        else { alarmButton.show(); alarmButton.focus(); }
       },
-      enabled: isConnected && (!alarmButton || alarmButton.isDestroyed()),
+      enabled: true,
     },
     { type: 'separator' },
     { label: '🔄 Reconnect Now', click: () => { connectSocket(loadConfig()); } },
@@ -1001,9 +1099,9 @@ function rebuildTrayMenu(config, state) {
     { type: 'separator' },
     { label: 'Quit Panic Alarm', click: quitWithConfirm },
   ] : [
-    { label: '🚨 Panic Alarm — Click to Setup', enabled: false },
+    { label: '🚨 Panic Alarm — Setup Required', enabled: false },
     { type: 'separator' },
-    { label: '▶  Open Setup Wizard', click: () => {
+    { label: '✏️  Edit User Details / Setup', click: () => {
         if (app.dock) app.dock.show();
         if (!setupWindow || setupWindow.isDestroyed()) createSetupWindow();
         else { setupWindow.show(); setupWindow.focus(); setupWindow.moveTop(); }
@@ -1229,7 +1327,9 @@ function launchAfterSetup(config) {
   hideDock();
   setAutoLaunch(true);
   rebuildTrayMenu(config, false);
-  // Alarm button only appears once socket connects — see socket.on('connect')
+  if (!alarmButton || alarmButton.isDestroyed()) {
+    createAlarmButton(config);
+  }
   connectSocket(config);
   startReconnectWatchdog(config);
 }
@@ -1250,6 +1350,7 @@ if (!gotLock) startupTrace('exit: another copy is already running for this user'
 app.whenReady().then(() => {
   if (!gotLock) return;   // duplicate instance is quitting — must not touch config or create a tray
   initConfigDir();
+  setupMacWatchdog();
 
   // Ctrl+F8 = same as clicking the PANIC button with the mouse (first press arms, second press sends).
   // Registered globally so it works even when the small button window does not have focus.

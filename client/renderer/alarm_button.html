@@ -39,15 +39,16 @@ html, body {
   transform: scale(1.04);
 }
 
-.btn-label, .btn-sublabel { display: none; }
+.btn-label, .btn-sublabel, .btn-detail { display: none; }
 
-/* Result text ("SENT OK" / "NOT SENT!") is shown on the button for 1-2 seconds only, then hidden again */
-.btn-alert.status .btn-label, .btn-alert.status .btn-sublabel {
+/* Result text ("SENT OK" / "NOT SENT!") is shown on the button for 1-3 seconds only, then hidden again */
+.btn-alert.status .btn-label, .btn-alert.status .btn-sublabel, .btn-alert.status .btn-detail {
   display: block; color: #fff; font-weight: 800; line-height: 1.1; text-align: center;
   text-shadow: 0 0 3px #000, 0 0 3px #000;
 }
-.btn-alert.status .btn-label    { font-size: 17px; }
-.btn-alert.status .btn-sublabel { font-size: 14px; }
+.btn-alert.status .btn-label    { font-size: 15px; }
+.btn-alert.status .btn-sublabel { font-size: 13px; }
+.btn-alert.status .btn-detail   { font-size: 7.5px; font-weight: 700; max-width: 74px; margin-top: 2px; line-height: 1.1; }
 /* "TAP AGAIN!" text: appears 0.8 s after the first tap and stays 1 s (the button keeps its colour; stays armed for 3 s) */
 .btn-alert.armed.show-tap .btn-label, .btn-alert.armed.show-tap .btn-sublabel {
   display: block; color: #fff; font-weight: 800; line-height: 1.1; text-align: center;
@@ -63,6 +64,7 @@ html, body {
     title="Click to arm · Click again to send PANIC ALARM · Drag to move">
     <div class="btn-label"    id="btnLabel"></div>
     <div class="btn-sublabel" id="btnSub"></div>
+    <div class="btn-detail"   id="btnDetail"></div>
   </button>
 </div>
 
@@ -184,11 +186,13 @@ html, body {
     document.getElementById('btnAlert').classList.remove('status', 'status-fail', 'status-ok');
     document.getElementById('btnLabel').textContent = 'PANIC';
     document.getElementById('btnSub').textContent   = 'ALARM';
+    document.getElementById('btnDetail').textContent = '';
   }
-  function showStatus(line1, line2, kind, ms) {
+  function showStatus(line1, line2, detail, kind, ms) {
     clearStatus();
     document.getElementById('btnLabel').textContent = line1;
     document.getElementById('btnSub').textContent   = line2;
+    document.getElementById('btnDetail').textContent = detail || '';
     document.getElementById('btnAlert').classList.add('status', 'status-' + kind);
     statusKind = kind;
     statusTimer = setTimeout(clearStatus, ms);
@@ -269,7 +273,8 @@ html, body {
     // nothing the person next to the user could notice. Only a short text on the button, and the
     // button is free to be pressed again immediately.
     if (!sent || notDelivered) {
-      showStatus('NOT', 'SENT!', 'fail', 2000);   // a click during these 2 s clears it and resends at once
+      const detail = notDelivered ? 'No recipients available' : 'Server unreachable';
+      showStatus('NOT', 'SENT!', detail, 'fail', 3000);   // a click during these 3 s clears it and resends at once
       if (!sent && api.notifyAlarmFailure) api.notifyAlarmFailure();
       if (sent && notDelivered && api.notifyAlarmNotDelivered) api.notifyAlarmNotDelivered();
       isFiring = false;
@@ -277,7 +282,7 @@ html, body {
     }
 
     // Success: Change to solid RED for next 20 seconds
-    showStatus('SENT', 'OK', 'ok', 1000);
+    showStatus('SENT', 'OK', '', 'ok', 1000);
     isSolid = true;
     applyColour(0); // Index 0 is Red [220, 38, 38]
     if (sentSolidTimer) clearTimeout(sentSolidTimer);

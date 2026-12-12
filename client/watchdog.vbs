@@ -1,16 +1,28 @@
 ' Panic Alarm Client watchdog (Windows). Run every minute by a scheduled task for any logged-in user.
 ' Starts the client again if THIS user's copy is not running (crash, Task Manager kill, ...),
-' unless the user deliberately quit it (marker file written by the app's confirmed Quit).
+' or after 5 minutes (300 seconds) if the user deliberately quit it.
 Option Explicit
 Const EXE_NAME  = "PanicAlarmClient.exe"
 Const FLAG_NAME = "client-stopped.flag"
 
-Dim sh, fso, flag, exePath, wmi, procs, p, owner, domain, curUser
+Dim sh, fso, flag, exePath, wmi, procs, p, owner, domain, curUser, flagFile, ageSec
 Set sh  = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
 flag = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\PanicAlarm\" & FLAG_NAME
-If fso.FileExists(flag) Then WScript.Quit 0
+If fso.FileExists(flag) Then
+  On Error Resume Next
+  Set flagFile = fso.GetFile(flag)
+  ageSec = DateDiff("s", flagFile.DateLastModified, Now)
+  On Error GoTo 0
+  If ageSec < 300 Then
+    WScript.Quit 0
+  Else
+    On Error Resume Next
+    fso.DeleteFile flag, True
+    On Error GoTo 0
+  End If
+End If
 
 curUser = LCase(sh.ExpandEnvironmentStrings("%USERNAME%"))
 On Error Resume Next
