@@ -233,11 +233,16 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
 
     <!-- Server URL + Department (edit mode only) -->
     <div class="fg" id="deptEditSection" style="display:none">
-      <label>Server URL</label>
+      <label>Server URL <span class="required-star">*</span></label>
       <div style="display:flex;gap:6px;align-items:center">
         <input type="text" id="serverUrlEdit" placeholder="http://<server-ip>:<port>" autocomplete="off" spellcheck="false" style="margin-bottom:0;flex:1">
-        <button class="btn-reload" id="btnConnectEdit" title="Connect to this server and load its data">⟳ Connect</button>
+        <button class="btn-reload" id="btnConnectEdit" title="Connect to this server and reload clinics">⟳ Connect</button>
       </div>
+      <div style="height:8px"></div>
+      <label>Clinic Name <span class="required-star">*</span></label>
+      <select id="hospitalSelectEdit">
+        <option value="">— Loading clinics… —</option>
+      </select>
       <div style="height:8px"></div>
       <label>Department / Block</label>
       <select id="departmentSelectEdit">
@@ -488,6 +493,54 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     }
   }
 
+  async function loadHospitalsEdit(serverUrl, preSelectCode) {
+    const sel = document.getElementById('hospitalSelectEdit');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">⏳ Loading clinics…</option>';
+    sel.disabled = true;
+
+    const url = normaliseUrl(serverUrl);
+    if (!url) { sel.innerHTML = '<option value="">— Enter server URL above to load —</option>'; return; }
+
+    try {
+      const resp = await fetch(`${url}/api/public/hospitals`, { signal: AbortSignal.timeout(8000) });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      allHospitals = await resp.json();
+      if (!allHospitals.length) {
+        sel.innerHTML = '<option value="">⚠️ No clinics on server yet</option>';
+        return;
+      }
+      sel.innerHTML = '';
+      allHospitals.forEach(h => {
+        const opt = document.createElement('option');
+        opt.value = h.hospital_code;
+        opt.textContent = `${h.client_name}  (${h.hospital_code})`;
+        sel.appendChild(opt);
+      });
+      sel.disabled = false;
+      const target = preSelectCode
+        ? allHospitals.find(h => String(h.hospital_code || '').toUpperCase() === String(preSelectCode || '').toUpperCase())
+        : null;
+      sel.value = target ? target.hospital_code : allHospitals[0].hospital_code;
+      onHospitalEditChange();
+    } catch {
+      sel.innerHTML = '<option value="">❌ Cannot reach server</option>';
+    }
+  }
+
+  function onHospitalEditChange() {
+    const sel = document.getElementById('hospitalSelectEdit');
+    const code = sel ? sel.value : null;
+    const match = allHospitals.find(h => String(h.hospital_code || '').toUpperCase() === String(code || '').toUpperCase());
+    if (match) {
+      document.getElementById('hospitalName').textContent = match.client_name;
+      document.getElementById('hospitalCode').textContent = `Code: ${match.hospital_code}`;
+    }
+    const url = normaliseUrl(document.getElementById('serverUrlEdit').value);
+    const currDept = document.getElementById('departmentSelectEdit').value;
+    loadDepartmentsEdit(url, code, currDept);
+  }
+
   async function setupEditMode(cfg) {
     isRegister = false;
     config = cfg;
@@ -521,85 +574,29 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       connEl.style.color = '#dc2626';
     }
 
-    // Load departments
-    loadDepartmentsEdit(cfg.serverUrl, cfg.hospitalCode, cfg.department || '');
-
-    // Fetch live server data to refresh clinic name (silent, best-effort)
-    fetchLiveServerData(cfg);
+    // Load available clinics from server
+    await loadHospitalsEdit(cfg.serverUrl, cfg.hospitalCode);
   }
 
-  // Set as soon as the user changes role/location/department by hand, so loaded server data never overwrites typing
-  let editDirty = false;
-  ['rcDoctor', 'rcNurse', 'rcStaff'].forEach(id => document.getElementById(id).addEventListener('click', () => { editDirty = true; }));
-  ['roomNumber', 'mgmtRoom', 'departmentSelectEdit'].forEach(id => document.getElementById(id).addEventListener('input', () => { editDirty = true; }));
-  document.querySelectorAll('input[name="staffArea"]').forEach(r => r.addEventListener('change', () => { editDirty = true; }));
-
-  // Checks the server at rawUrl and loads this client's current data from it (clinic name, role, location, department).
-  // If the server does not accept the saved token (for example a different server or a reset database), the client
-  // registers again on that server with the details it already has. Returns { ok, error }.
-  async function syncFromServer(rawUrl, fillFields) {
-    const url = normaliseUrl(rawUrl);
-    if (!url || !config) return { ok: false, error: 'Server URL is required.' };
-    try {
-      const hResp = await fetch(`${url}/api/public/hospitals`, { signal: AbortSignal.timeout(8000) });
-      if (!hResp.ok) throw new Error('HTTP ' + hResp.status);
-      const hospitals = await hResp.json();
-      const code  = String(config.hospitalCode || '').toUpperCase();
-      const match = hospitals.find(h => String(h.hospital_code || '').toUpperCase() === code);
-      if (!match) return { ok: false, error: `Clinic ${config.hospitalCode} does not exist on ${url}. Check the Server URL.` };
-
-      const getMe = () => fetch(`${url}/api/client/me`, {
-        headers: { 'Authorization': `Bearer ${config.token}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      let meResp = await getMe();
-      if (meResp.status === 401) {
-        const r = await api.refreshRegistration(url);
-        if (r && r.gone) return { ok: false, error: `Clinic ${config.hospitalCode} does not exist on ${url}.` };
-        if (!(r && r.ok && r.config)) return { ok: false, error: 'The server did not accept this client and automatic registration failed. Please try again.' };
-        config = { ...config, token: r.config.token };
-        meResp = await getMe();
-      }
-      if (!meResp.ok) return { ok: false, error: 'This client is not active on that server (it may have been deactivated by the administrator).' };
-      const me = await meResp.json();
-
-      document.getElementById('hospitalName').textContent = match.client_name;
-      document.getElementById('hospitalCode').textContent = `Code: ${match.hospital_code}`;
-      if (fillFields) {
-        if (me.role) { selectRole(me.role); setRoomValue(me.room_number || ''); }
-        await loadDepartmentsEdit(url, match.hospital_code, me.department || '');
-      } else {
-        await loadDepartmentsEdit(url, match.hospital_code, document.getElementById('departmentSelectEdit').value);
-      }
-      return { ok: true, url };
-    } catch {
-      return { ok: false, error: `Cannot connect to ${url}. Check the Server URL and that the server is running.` };
-    }
-  }
-
-  // Edit mode: refresh from the saved server when the window opens (silent, best-effort)
-  async function fetchLiveServerData(cfg) {
-    if (!cfg?.serverUrl || !cfg?.token) return;
-    await syncFromServer(cfg.serverUrl, !editDirty);
-  }
-
-  // Edit mode: "Connect" next to the Server URL - same idea as in New User Registration
+  // Edit mode: "Connect" next to the Server URL - reloads clinics and departments
   async function connectEdit() {
     const raw = document.getElementById('serverUrlEdit').value;
-    if (!normaliseUrl(raw)) { flash('Enter a Server IP & Port first.', false); return; }
+    const url = normaliseUrl(raw);
+    if (!url) { flash('Enter a Server IP & Port first.', false); return; }
     flash('', false);
     setBusy(true);
     try {
-      const r = await syncFromServer(raw, true);
-      if (!r.ok) { flash(r.error, false); return; }
-      document.getElementById('serverUrlEdit').value = r.url;
-      editDirty = false;
-      flash('✅ Connected. Server data loaded - click SAVE CHANGES to use this server.', true);
+      await loadHospitalsEdit(url, config?.hospitalCode);
+      document.getElementById('serverUrlEdit').value = url;
+      flash('✅ Connected. Loaded clinics from server.', true);
+    } catch (e) {
+      flash('Cannot connect to server: ' + e.message, false);
     } finally {
       setBusy(false);
     }
   }
   document.getElementById('btnConnectEdit').addEventListener('click', connectEdit);
+  document.getElementById('hospitalSelectEdit').addEventListener('change', onHospitalEditChange);
   document.getElementById('serverUrlEdit').addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); connectEdit(); }
   });
@@ -702,6 +699,10 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     let serverUrl = normaliseUrl(document.getElementById('serverUrlEdit').value);
     if (!serverUrl) { flash('Server URL is required', false); return; }
 
+    const selHosp = document.getElementById('hospitalSelectEdit');
+    const hospital_code = (selHosp && selHosp.value) ? selHosp.value : config.hospitalCode;
+    if (!hospital_code) { flash('Please select a clinic from the dropdown.', false); return; }
+
     const department = document.getElementById('departmentSelectEdit').value || null;
 
     const err = roomError();
@@ -709,8 +710,51 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     const room_number = getRoomValue();
     const user_name   = ROLE_TITLE[selectedRole];
 
+    const matchedHosp = allHospitals.find(h => String(h.hospital_code || '').toUpperCase() === String(hospital_code).toUpperCase());
+    const clientName  = matchedHosp ? matchedHosp.client_name : (config.clientName || hospital_code);
+
+    const clinicChanged = String(hospital_code).toUpperCase() !== String(config.hospitalCode || '').toUpperCase();
+
     setBusy(true);
     try {
+      const deviceId = await api.getDeviceId();
+
+      // If the clinic changed or token is missing, register directly into the selected clinic
+      if (clinicChanged || !config.token) {
+        const resp = await fetch(`${serverUrl}/api/client/register`, {
+          method : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body   : JSON.stringify({
+            hospital_code,
+            room_number,
+            role: selectedRole,
+            device_id: deviceId,
+            department,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { flash(data.error || 'Failed to update clinic on server', false); return; }
+
+        const newConfig = {
+          ...config,
+          serverUrl,
+          hospitalCode: data.hospitalCode || hospital_code,
+          clientName  : data.clientName || clientName,
+          room_number,
+          user_name,
+          role: selectedRole,
+          department,
+          deviceId,
+          token: data.token,
+        };
+        config = newConfig;
+        await api.settingsUpdated(newConfig);
+        flash('✅ Clinic and profile updated successfully!', true);
+        return;
+      }
+
+      // Same clinic: update existing profile on server
       const put = () => fetch(`${serverUrl}/api/client/me`, {
         method : 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${config.token}` },
@@ -719,17 +763,49 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
       });
       let resp = await put();
       if (resp.status === 401) {
-        // The server no longer accepts the saved token: register again automatically, then retry once
-        const r = await api.refreshRegistration(serverUrl);
-        if (r && r.gone) { flash('This clinic no longer exists on the server. Please register again.', false); return; }
-        if (r && r.ok && r.config) { config = { ...config, token: r.config.token }; resp = await put(); }
+        // Clinic was deleted/recreated or token invalid: re-register automatically
+        const regResp = await fetch(`${serverUrl}/api/client/register`, {
+          method : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body   : JSON.stringify({
+            hospital_code,
+            room_number,
+            role: selectedRole,
+            device_id: deviceId,
+            department,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const regData = await regResp.json();
+        if (regResp.ok && regData.token) {
+          const newConfig = {
+            ...config,
+            serverUrl,
+            hospitalCode: regData.hospitalCode || hospital_code,
+            clientName  : regData.clientName || clientName,
+            room_number, user_name,
+            role: selectedRole, department,
+            deviceId,
+            token: regData.token,
+          };
+          config = newConfig;
+          await api.settingsUpdated(newConfig);
+          flash('✅ Profile updated and re-registered successfully!', true);
+          return;
+        } else {
+          flash('This clinic no longer exists on the server. Please select a valid clinic.', false);
+          return;
+        }
       }
       const data = await resp.json();
       if (!resp.ok) { flash(data.error || 'Update failed', false); return; }
 
       const newConfig = {
         ...config,
-        serverUrl, user_name, room_number,
+        serverUrl,
+        hospitalCode: hospital_code,
+        clientName  : clientName,
+        user_name, room_number,
         role: selectedRole, department,
         token: data.token || config.token,
       };

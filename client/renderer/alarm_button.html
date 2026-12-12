@@ -138,7 +138,7 @@ html, body {
     if (!peerState || peerState.serverUnavailable) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>OFFLINE';
-      btn.title = 'Panic Alarm server is unreachable · Click to try sending';
+      btn.title = 'Server is Unavailable Or Check the IP Address';
     } else if (peerState.serverAwaitingLogin) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>NOT READY';
