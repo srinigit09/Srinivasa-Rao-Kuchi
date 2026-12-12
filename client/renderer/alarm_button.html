@@ -57,13 +57,13 @@ html, body {
   text-shadow: 0 0 3px #000, 0 0 3px #000;
 }
 
-/* "TAP AGAIN!" text: appears 0.8 s after the first tap and stays 1 s (the button keeps its colour; stays armed for 3 s) */
-.btn-alert.armed.show-tap .btn-label, .btn-alert.armed.show-tap .btn-sublabel {
+/* "TAP AGAIN!" text: appears immediately on first tap and stays while armed (3 s) */
+.btn-alert.armed .btn-label, .btn-alert.armed .btn-sublabel {
   display: block; color: #fff; font-weight: 800; line-height: 1.1; text-align: center;
   text-shadow: 0 0 3px #000, 0 0 3px #000;
 }
-.btn-alert.armed.show-tap .btn-label    { font-size: 17px; }
-.btn-alert.armed.show-tap .btn-sublabel { font-size: 14px; }
+.btn-alert.armed .btn-label    { font-size: 17px; }
+.btn-alert.armed .btn-sublabel { font-size: 14px; }
 </style>
 </head>
 <body>
@@ -232,22 +232,13 @@ html, body {
     statusTimer = setTimeout(clearStatus, ms);
   }
 
-  // "TAP AGAIN!" appears 0.8 s AFTER the first tap (so a quick double-click never sees it flash),
-  // stays 1 s, while the button remains armed for 3 s in total.
-  const TAP_TEXT_DELAY_MS = 800;
-  let tapTextTimer = null, tapTextHideTimer = null;
   function arm() {
     clearStatus();
     armed = true;
     document.getElementById('btnAlert').classList.add('armed');
     document.getElementById('btnLabel').textContent = 'TAP';
     document.getElementById('btnSub').textContent   = 'AGAIN!';
-    tapTextTimer = setTimeout(() => {
-      document.getElementById('btnAlert').classList.add('show-tap');
-      tapTextHideTimer = setTimeout(() => {
-        document.getElementById('btnAlert').classList.remove('show-tap');
-      }, 1000);
-    }, TAP_TEXT_DELAY_MS);
+    document.getElementById('btnDetail').textContent = '';
     armTimer = setTimeout(() => {
       disarm();
     }, 3000);
@@ -256,11 +247,10 @@ html, body {
   function disarm() {
     armed = false;
     clearTimeout(armTimer); armTimer = null;
-    clearTimeout(tapTextTimer); tapTextTimer = null;
-    clearTimeout(tapTextHideTimer); tapTextHideTimer = null;
-    document.getElementById('btnAlert').classList.remove('armed', 'show-tap');
+    document.getElementById('btnAlert').classList.remove('armed');
     document.getElementById('btnLabel').textContent = 'PANIC';
     document.getElementById('btnSub').textContent   = 'ALARM';
+    document.getElementById('btnDetail').textContent = '';
   }
 
   // ── Fire alarm ────────────────────────────────────────────────────
