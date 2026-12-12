@@ -429,7 +429,7 @@ tr:hover td { background: #f8fafc; }
             <div class="fg"><label>Clinic Code <span class="required-star">*</span></label><input type="text" id="cCode" placeholder="e.g. APL001" style="text-transform:uppercase"></div>
             <div class="fg"><label>System Limit</label><input type="number" id="cLimit" value="100" min="1" max="10000"></div>
             <div class="fg">
-              <label>Location <span class="required-star">*</span></label>
+              <label>Location <span class="required-star">*</span> <span style="font-weight:400;text-transform:none;letter-spacing:normal;color:#94a3b8;font-size:10px">(Add New Or Select Existing)</span></label>
               <input type="text" id="cLocation" list="locationOptions" maxlength="100" placeholder="e.g. Building A, Floor 2" autocomplete="off">
               <datalist id="locationOptions"></datalist>
             </div>
@@ -900,7 +900,7 @@ tr:hover td { background: #f8fafc; }
       <div class="fg"><label>Clinic Code <span class="required-star">*</span></label><input type="text" id="ecCode" style="text-transform:uppercase"></div>
       <div class="fg"><label>System Limit</label><input type="number" id="ecLimit" min="1"></div>
       <div class="fg" style="grid-column:1/-1">
-        <label>Location <span class="required-star">*</span></label>
+        <label>Location <span class="required-star">*</span> <span style="font-weight:400;text-transform:none;letter-spacing:normal;color:#94a3b8;font-size:10px">(Add New Or Select Existing)</span></label>
         <input type="text" id="ecLocation" list="locationOptions" maxlength="100" placeholder="e.g. Building A, Floor 2" autocomplete="off">
       </div>
       <div class="fg" style="grid-column:1/-1">
@@ -1405,8 +1405,8 @@ async function openEditClient(id) {
   document.getElementById('ecEmailLogs').checked    = !!c.email_logs;
   document.getElementById('ecEmailReports').checked = !!c.email_reports;
   document.getElementById('ecLocation').value = c.location || '';
+  await loadLocationDropdown(null);
   document.getElementById('editClientModal').classList.add('open');
-  loadLocationDropdown(c.hospital_code);
   showEmailSetupNote('ecEmailNote');
 }
 

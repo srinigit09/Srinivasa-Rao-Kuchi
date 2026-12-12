@@ -198,6 +198,19 @@ const MIGRATIONS = [
       if (!cols.includes('hide_logs')) db.exec(`ALTER TABLE alarm_log ADD COLUMN hide_logs INTEGER NOT NULL DEFAULT 0;`);
     },
   },
+  {
+    version: 4,
+    name: 'deduplicate clinic locations: keep only the current clinic location active for each clinic code',
+    up(db) {
+      const clinics = db.prepare("SELECT hospital_code, location FROM clients WHERE location IS NOT NULL AND TRIM(location) != ''").all();
+      clinics.forEach(c => {
+        const code = c.hospital_code.trim().toUpperCase();
+        const loc = c.location.trim();
+        db.prepare("UPDATE departments SET active = 0 WHERE hospital_code = ? AND type = 'location' AND name != ?").run(code, loc);
+        db.prepare("INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, 'location') ON CONFLICT(hospital_code, name, type) DO UPDATE SET active = 1").run(code, loc);
+      });
+    },
+  },
 ];
 const migrationResult = runMigrations(db, path.resolve(DB_PATH), MIGRATIONS);
 if (migrationResult.backup) console.log(`[DB] Upgraded schema v${migrationResult.from} -> v${migrationResult.to}; safety copy: ${migrationResult.backup}`);
@@ -346,8 +359,13 @@ module.exports = {
   createDepartment:    db.prepare('INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, ?)'),
   updateDepartment:    db.prepare('UPDATE departments SET name = ? WHERE id = ?'),
   deleteDepartment:    db.prepare('UPDATE departments SET active = 0 WHERE id = ?'),
-  // Create a location if it does not exist for the clinic (re-activates a deleted one)
-  ensureLocation:      db.prepare("INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, 'location') ON CONFLICT(hospital_code, name, type) DO UPDATE SET active = 1"),
+  // Create a location if it does not exist for the clinic (re-activates a deleted one and deactivates stale locations)
+  ensureLocation:      {
+    run(hospitalCode, name) {
+      db.prepare("UPDATE departments SET active = 0 WHERE hospital_code = ? AND type = 'location' AND name != ?").run(hospitalCode, name);
+      return db.prepare("INSERT INTO departments (hospital_code, name, type) VALUES (?, ?, 'location') ON CONFLICT(hospital_code, name, type) DO UPDATE SET active = 1").run(hospitalCode, name);
+    }
+  },
 
   // Settings
   getSetting:          db.prepare('SELECT value FROM settings WHERE key=?'),

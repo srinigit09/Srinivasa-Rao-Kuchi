@@ -722,7 +722,19 @@ app.delete('/api/admin/client-users/:id', requireAdmin, (req, res) => {
 app.get('/api/admin/locations', requireAdmin, (req, res) => {
   const { hospital_code } = req.query;
   if (hospital_code) return res.json(listLocationsByHospital.all(hospital_code.toUpperCase()));
-  res.json(listLocations.all());
+  const deptLocs = listLocations.all();
+  try {
+    const clientLocs = db.prepare("SELECT DISTINCT location AS name FROM clients WHERE location IS NOT NULL AND TRIM(location) != ''").all();
+    const names = new Set(deptLocs.map(d => d.name));
+    clientLocs.forEach(c => {
+      if (c.name && !names.has(c.name.trim())) {
+        deptLocs.push({ name: c.name.trim() });
+        names.add(c.name.trim());
+      }
+    });
+    deptLocs.sort((a, b) => a.name.localeCompare(b.name));
+  } catch {}
+  res.json(deptLocs);
 });
 
 // POST /api/admin/locations  { hospital_code, name }
@@ -732,9 +744,17 @@ app.post('/api/admin/locations', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'hospital_code and name required' });
   try {
     const code = hospital_code.trim().toUpperCase();
-    const r = createDepartment.run(code, name.trim(), 'location');
-    // Auto-set this location on the client if it has no location yet
-    setClientLocation.run(name.trim(), code);
+    const locName = name.trim();
+    // A clinic has only one primary location. Check if an active location already exists for this clinic
+    const existing = listLocationsByHospital.all(code);
+    if (existing.length > 0) {
+      return res.status(409).json({
+        error: `Clinic ${code} already has location "${existing[0].name}". Each clinic can only have one location.`
+      });
+    }
+    const r = createDepartment.run(code, locName, 'location');
+    // Auto-set this location on the client
+    db.prepare('UPDATE clients SET location=? WHERE hospital_code=?').run(locName, code);
     res.status(201).json({ id: r.lastInsertRowid, message: 'Location created' });
   } catch (e) {
     if (e.message.includes('UNIQUE'))
@@ -749,13 +769,23 @@ app.put('/api/admin/locations/:id', requireAdmin, (req, res) => {
   const d = findDepartmentById.get(req.params.id);
   if (!d) return res.status(404).json({ error: 'Location not found' });
   if (!name) return res.status(400).json({ error: 'name required' });
-  updateDepartment.run(name.trim(), req.params.id);
+  const newName = name.trim();
+  updateDepartment.run(newName, req.params.id);
+  if (d.type === 'location') {
+    db.prepare('UPDATE clients SET location=? WHERE hospital_code=?').run(newName, d.hospital_code);
+  }
   res.json({ message: 'Location updated' });
 });
 
 // DELETE /api/admin/locations/:id
 app.delete('/api/admin/locations/:id', requireAdmin, (req, res) => {
-  deleteDepartment.run(req.params.id);
+  const d = findDepartmentById.get(req.params.id);
+  if (d) {
+    deleteDepartment.run(req.params.id);
+    if (d.type === 'location') {
+      db.prepare('UPDATE clients SET location=NULL WHERE hospital_code=? AND location=?').run(d.hospital_code, d.name);
+    }
+  }
   res.json({ message: 'Location removed' });
 });
 
