@@ -579,8 +579,7 @@ function registrationGone(code) {
     type: 'warning',
     title: 'Panic Alarm Client',
     message: 'New Client/User Registration Needed',
-    detail: `This computer's previous registration${code ? ` (clinic ${code})` : ''} is no longer valid on the server.\n\n` +
-            'Please register this computer again. The alarm button appears after you register.',
+    detail: 'Please register this computer.',
     buttons: ['OK'], noLink: true,
   }).catch(() => {});
 
