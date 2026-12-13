@@ -138,7 +138,10 @@ html, body {
     if (!peerState || peerState.serverUnavailable || peerState.serverAwaitingLogin) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'SERVER<br>NOT READY';
-      currentWarningTooltip = 'Ensure server is running and check IP address';
+      // Say which of the two it is, and what to do about it
+      currentWarningTooltip = peerState && !peerState.serverUnavailable && peerState.serverAwaitingLogin
+        ? 'Server is running but the administrator has not signed in yet'
+        : `Cannot reach the server at ${config?.serverUrl || '(not set)'}. Tray menu > Find Server Now`;
     } else if (peerState.receiversAvailable === 0) {
       btn.classList.add('has-warning');
       warningEl.innerHTML = 'NO PEERS<br>ONLINE';

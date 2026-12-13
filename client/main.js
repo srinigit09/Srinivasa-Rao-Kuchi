@@ -477,19 +477,54 @@ async function scanForServer(cfgUrl, serverId) {
   }
   return null;
 }
-async function followServerAddress() {
-  if (followBusy || !knownServer || Date.now() - lastFollowTry < 10000) return;
+// This computer's own IPv4 addresses (never loopback)
+function ownIPv4s() {
+  const out = [];
+  try {
+    for (const list of Object.values(require('os').networkInterfaces())) {
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  } catch { /* no interface list */ }
+  return out;
+}
+const isThisPc = (host) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || ownIPv4s().includes(host);
+
+// The saved address is this very computer (client and server installed together) but nothing answers there any
+// more - typically the server was reinstalled and now listens on another of this PC's addresses. A server answering on
+// one of THIS computer's own addresses is accepted even though its id is new (a reinstalled server has a new id).
+async function findServerOnThisPc(cfgUrl) {
+  let port = '5000';
+  try { port = new URL(cfgUrl).port || '80'; } catch { /* default */ }
+  for (const ip of ownIPv4s()) {
+    for (const p of new Set([port, '5000'])) {
+      const u = `http://${ip}:${p}`;
+      if (u === cfgUrl) continue;
+      try {
+        const r = await fetch(`${u}/health`, { signal: AbortSignal.timeout(1200) });
+        const d = r.ok ? await r.json().catch(() => ({})) : {};
+        if (d && d.status === 'ok' && typeof d.serverId === 'string') return u;
+      } catch { /* nothing there */ }
+    }
+  }
+  return null;
+}
+
+// Returns true when the saved address was changed. force = the user asked ("Find Server Now"): no waiting period.
+async function followServerAddress(force) {
+  if (followBusy || (!force && Date.now() - lastFollowTry < 10000)) return false;
   followBusy = true;
   lastFollowTry = Date.now();
   try {
     const cfg = loadConfig();
-    if (!cfg || !cfg.serverUrl || !cfg.token) return;
+    if (!cfg || !cfg.serverUrl || !cfg.token) return false;
     let host = '';
-    try { host = new URL(cfg.serverUrl).hostname; } catch { return; }
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return;   // a name the admin typed on purpose is left alone
-    let found = await findServerAt(knownServer.urls.filter(u => u !== cfg.serverUrl), knownServer.serverId);
-    if (!found) found = await scanForServer(cfg.serverUrl, knownServer.serverId);
-    if (!found || found === cfg.serverUrl) return;
+    try { host = new URL(cfg.serverUrl).hostname; } catch { return false; }
+    const onThisPc = isThisPc(host);
+    if (!onThisPc && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;   // a name the admin typed on purpose is left alone
+    let found = knownServer ? await findServerAt(knownServer.urls.filter(u => u !== cfg.serverUrl), knownServer.serverId) : null;
+    if (!found && onThisPc) found = await findServerOnThisPc(cfg.serverUrl);
+    if (!found && knownServer) { if (force) lastScan = 0; found = await scanForServer(cfg.serverUrl, knownServer.serverId); }
+    if (!found || found === cfg.serverUrl) return false;
     const old = cfg.serverUrl;
     cfg.serverUrl = found;
     saveConfig(cfg);
@@ -503,6 +538,7 @@ async function followServerAddress() {
     }
     connectSocket(cfg);
     rebuildTrayMenu(cfg, false);
+    return true;
   } finally {
     followBusy = false;
   }
@@ -518,9 +554,16 @@ async function followServerAddress() {
 //     the details it already has (same device id), so "Edit Details" and alarms keep working
 let regBusy = false;
 let lastRegCheck = 0;
-function registrationGone() {
+// Why the registration form is open (shown on the form and in the tray menu). '' = nothing special.
+let registrationNotice = '';
+function registrationGone(reason) {
   console.log('[Registration] Saved clinic no longer exists on the server — clearing registration');
+  registrationNotice = reason || 'This computer is no longer registered on the server. Register it again.';
+  const old = loadConfig();
   for (const f of [CONFIG_FILE, CONFIG_FILE + '.bak', LAST_HINT_FILE]) { try { fs.unlinkSync(f); } catch { /* already gone */ } }
+  // The server itself is fine - only the clinic is gone. Keep its address so the form is pre-filled.
+  if (old && old.serverUrl) { try { writeShared(LAST_HINT_FILE, JSON.stringify({ serverUrl: old.serverUrl, hospitalCode: '' })); } catch { /* best effort */ } }
+  showNotification('Panic Alarm — registration required', registrationNotice);
   if (socket) { socket.off(); socket.disconnect(); socket = null; }
   isServerReadyState = false;
   clearReminders();
@@ -554,7 +597,11 @@ async function ensureRegistration(force, newServerUrl) {
     if (!Array.isArray(list)) return { ok: false };
     const code = String(cfg.hospitalCode || '').toUpperCase();
     if (!list.some(h => String(h.hospital_code || '').toUpperCase() === code)) {
-      if (!moved) registrationGone();
+      if (!moved) {
+        registrationGone(list.length === 0
+          ? 'The server has no clinic yet. Ask the administrator to create the clinic in the Admin UI, then register this computer.'
+          : `Clinic ${code} no longer exists on the server (${url}). Register this computer again.`);
+      }
       return { ok: false, gone: true };
     }
 
@@ -567,7 +614,7 @@ async function ensureRegistration(force, newServerUrl) {
       body   : JSON.stringify({ hospital_code: code, room_number: cfg.room_number, role: cfg.role, device_id: cfg.deviceId, department: cfg.department || null }),
       signal : AbortSignal.timeout(8000),
     });
-    if (reg.status === 404) { if (!moved) registrationGone(); return { ok: false, gone: true }; }
+    if (reg.status === 404) { if (!moved) registrationGone(`Clinic ${code} could not be found on the server (${url}). Register this computer again.`); return { ok: false, gone: true }; }
     if (!reg.ok) return { ok: false };
     const d = await reg.json().catch(() => ({}));
     if (!d || !d.token) return { ok: false };
@@ -1218,6 +1265,19 @@ function rebuildTrayMenu(config, state) {
     { type: 'separator' },
     { label: '🔄 Reconnect Now', click: () => { connectSocket(loadConfig()); } },
     {
+      // Server reinstalled / moved to another address of this computer: look for it and switch to it
+      label: '🔍 Find Server Now',
+      click: async () => {
+        const moved = await followServerAddress(true);   // tells the user itself when it switched
+        if (moved) return;
+        const c = loadConfig();
+        let ok = false;
+        try { ok = !!c && (await fetch(`${c.serverUrl}/health`, { signal: AbortSignal.timeout(2500) })).ok; } catch { /* unreachable */ }
+        if (ok) { connectSocket(c); showNotification('Panic Alarm', `Server found at ${c.serverUrl}. Connecting...`); }
+        else showNotification('Panic Alarm — server not found', 'No server answered. Check that the server is running, or enter its address in Edit User Details.');
+      },
+    },
+    {
       label: 'Server-down reminders (this user)',
       type: 'checkbox',
       checked: getUserPrefs().remindersEnabled,
@@ -1229,7 +1289,8 @@ function rebuildTrayMenu(config, state) {
     { type: 'separator' },
     { label: 'Quit Panic Alarm', click: quitWithConfirm },
   ] : [
-    { label: '🚨 Panic Alarm — Setup Required', enabled: false },
+    { label: registrationNotice ? '⚠️ Panic Alarm — Registration Required' : '🚨 Panic Alarm — Setup Required', enabled: false },
+    ...(registrationNotice ? [{ label: registrationNotice.length > 90 ? registrationNotice.slice(0, 87) + '...' : registrationNotice, enabled: false }] : []),
     { type: 'separator' },
     { label: '✏️  Edit User Details / Setup', click: () => {
         if (app.dock) app.dock.show();
@@ -1261,6 +1322,7 @@ ipcMain.on('resize-alert', (_e, h) => {
   if (alertPopup && !alertPopup.isDestroyed()) alertPopup.setContentSize(580, height);
 });
 ipcMain.handle('get-device-id',        () => getOrCreateDeviceId());
+ipcMain.handle('get-registration-notice', () => registrationNotice);
 // Edit Details found the saved token rejected: register again silently, then the window retries
 ipcMain.handle('refresh-registration', async (_, serverUrl) => {
   const r = await ensureRegistration(true, serverUrl);
@@ -1271,6 +1333,7 @@ ipcMain.handle('get-connection-status',() => ({ connected: socket?.connected || 
 
 // Called by setup.html after successful registration
 ipcMain.handle('setup-complete', (_, config) => {
+  registrationNotice = '';
   saveConfig(config);
   if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close();
   launchAfterSetup(config);  // hides dock inside

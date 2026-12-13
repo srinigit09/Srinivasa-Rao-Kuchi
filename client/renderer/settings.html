@@ -327,13 +327,13 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 
   // ── Load clinics dropdown ───────────────────────────────────────────────────
-  async function loadHospitals(serverUrl, preSelectCode, writeBackUrl, preSelectDept) {
+  async function loadHospitals(serverUrl, preSelectCode, writeBackUrl, preSelectDept, keepFlash) {
     const sel = document.getElementById('hospitalSelect');
     sel.innerHTML = '<option value="">⏳ Loading clinics…</option>';
     sel.disabled = true;
     verifiedHospitalCode = null;
     verifiedHospitalName = null;
-    flash('', false);
+    if (!keepFlash) flash('', false);   // keepFlash: the reason this form is open stays visible
 
     const url = normaliseUrl(serverUrl);
     if (writeBackUrl) document.getElementById('serverUrl').value = url;
@@ -422,10 +422,13 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
     document.getElementById('btnSecondary').style.display = 'inline-block';
     document.getElementById('btnSecondary').title       = 'Clear form and reload server data';
     clearRole();
+    // Why this form is open (e.g. the server was reinstalled and has no clinic yet): say it, do not leave a blank form
+    const notice = await api.getRegistrationNotice();
+    if (notice) flash(notice, false);
     const hint = await api.getLastServerHint();
     if (hint && hint.serverUrl) {
       document.getElementById('serverUrl').value = hint.serverUrl;
-      await loadHospitals(hint.serverUrl, hint.hospitalCode || null, true);
+      await loadHospitals(hint.serverUrl, hint.hospitalCode || null, true, null, !!notice);
     }
   }
 

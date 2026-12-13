@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPeerStatus       : ()      => ipcRenderer.invoke('get-peer-status'),
   getCurrentAlarm     : ()      => ipcRenderer.invoke('get-current-alarm'),
   getDeviceId         : ()      => ipcRenderer.invoke('get-device-id'),
+  getRegistrationNotice: ()     => ipcRenderer.invoke('get-registration-notice'),
   refreshRegistration : (url)   => ipcRenderer.invoke('refresh-registration', url),
   getLastServerHint   : ()      => ipcRenderer.invoke('get-last-server-hint'),
   getConnectionStatus : ()      => ipcRenderer.invoke('get-connection-status'),
