@@ -884,9 +884,12 @@ function getLocalHost() {
 // ── Create login window ───────────────────────────────────────────────────────
 function createLoginWindow() {
   if (!app.isReady() || standbyMode) return;
+  if (app.dock) app.dock.show();
+  if (app.focus) app.focus({ steal: true });
   if (loginWindow && !loginWindow.isDestroyed()) {
     loginWindow.show();
     loginWindow.focus();
+    if (loginWindow.moveTop) loginWindow.moveTop();
     return;
   }
 
@@ -908,11 +911,21 @@ function createLoginWindow() {
   loginWindow.loadFile(path.join(__dirname, 'renderer', 'server-login.html'));
   loginWindow.once('ready-to-show', () => {
     if (loginWindow && !loginWindow.isDestroyed()) {
+      if (app.dock) app.dock.show();
+      if (app.focus) app.focus({ steal: true });
       loginWindow.show();
       loginWindow.focus();
+      if (loginWindow.moveTop) loginWindow.moveTop();
     }
   });
-  loginWindow.on('closed', () => { loginWindow = null; });
+  loginWindow.on('closed', () => {
+    loginWindow = null;
+    const hasVisibleWindow = (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) ||
+                            (networkWindow && !networkWindow.isDestroyed() && networkWindow.isVisible());
+    if (!hasVisibleWindow && app.dock) {
+      app.dock.hide();
+    }
+  });
 }
 
 // ── Create main admin window ──────────────────────────────────────────────────
@@ -1557,6 +1570,9 @@ app.whenReady().then(async () => {
     startupDone = true;
     startRemoteWatch();
     refreshMenus(true);
+    if (freshInstallLaunch && !isUnattendedLaunch()) {
+      createLoginWindow();
+    }
     return;
   }
 
@@ -1589,24 +1605,8 @@ app.whenReady().then(async () => {
       detail: startupFailure,
       buttons: ['OK'], noLink: true,
     });
-  } else if (freshInstallLaunch && isUnattendedLaunch()) {
-    console.log('[Server] First start after install was made by the system - no popup');
-  } else if (freshInstallLaunch && httpServerInstance && httpServerInstance.listening) {
-    dialog.showMessageBox({
-      type: 'info',
-      title: 'Panic Alarm Server',
-      message: 'Panic Alarm Server is Running',
-      detail: `The server is listening on port ${serverPort || httpServerInstance.address().port}.`,
-      buttons: ['Ok'], noLink: true,
-    });
-  } else if (freshInstallLaunch) {
-    dialog.showMessageBox({
-      type: 'error',
-      title: 'Panic Alarm Server',
-      message: 'Panic Alarm Server could not start.',
-      detail: 'The server did not start listening on its network port. Check the log in the data folder or restart the application.',
-      buttons: ['OK'], noLink: true,
-    });
+  } else if (freshInstallLaunch && !isUnattendedLaunch()) {
+    createLoginWindow();
   }
 
   // The server runs in the background by default and NO window opens. If "Auto Login" is on (or the admin just
