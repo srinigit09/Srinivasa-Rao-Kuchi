@@ -556,14 +556,16 @@ let regBusy = false;
 let lastRegCheck = 0;
 // Why the registration form is open (shown on the form and in the tray menu). '' = nothing special.
 let registrationNotice = '';
-function registrationGone(reason) {
+function registrationGone(code) {
   console.log('[Registration] Saved clinic no longer exists on the server — clearing registration');
-  registrationNotice = reason || 'This computer is no longer registered on the server. Register it again.';
+  registrationNotice = `New client registration is needed. This computer's previous registration${code ? ` (clinic ${code})` : ''} is no longer valid on the server.`;
   const old = loadConfig();
+  // Nothing may bring the old registration back (tray status, alarm button) until this computer is registered again;
+  // launchAfterSetup() starts the watchdog again after the new registration.
+  if (reconnectWatchdogTimer) { clearInterval(reconnectWatchdogTimer); reconnectWatchdogTimer = null; }
   for (const f of [CONFIG_FILE, CONFIG_FILE + '.bak', LAST_HINT_FILE]) { try { fs.unlinkSync(f); } catch { /* already gone */ } }
   // The server itself is fine - only the clinic is gone. Keep its address so the form is pre-filled.
   if (old && old.serverUrl) { try { writeShared(LAST_HINT_FILE, JSON.stringify({ serverUrl: old.serverUrl, hospitalCode: '' })); } catch { /* best effort */ } }
-  showNotification('Panic Alarm — registration required', registrationNotice);
   if (socket) { socket.off(); socket.disconnect(); socket = null; }
   isServerReadyState = false;
   clearReminders();
@@ -572,6 +574,16 @@ function registrationGone(reason) {
   rebuildTrayMenu(null, false);
   if (!setupWindow || setupWindow.isDestroyed()) createSetupWindow();
   watchForRegistrationByAnotherUser();
+  // Popup (does not wait for an answer): the registration form is already open behind it
+  dialog.showMessageBox({
+    type: 'warning',
+    title: 'Panic Alarm Client',
+    message: 'New Client/User Registration Needed',
+    detail: `This computer's previous registration${code ? ` (clinic ${code})` : ''} is no longer valid on the server.\n\n` +
+            'Please register this computer again. The alarm button appears after you register.',
+    buttons: ['OK'], noLink: true,
+  }).catch(() => {});
+
 }
 // newServerUrl (optional): Edit User Details points at a DIFFERENT server address than the saved one. Then everything is
 // checked/registered on that address, and nothing is saved or reconnected here - the caller saves it with the user's changes.
@@ -597,11 +609,7 @@ async function ensureRegistration(force, newServerUrl) {
     if (!Array.isArray(list)) return { ok: false };
     const code = String(cfg.hospitalCode || '').toUpperCase();
     if (!list.some(h => String(h.hospital_code || '').toUpperCase() === code)) {
-      if (!moved) {
-        registrationGone(list.length === 0
-          ? 'The server has no clinic yet. Ask the administrator to create the clinic in the Admin UI, then register this computer.'
-          : `Clinic ${code} no longer exists on the server (${url}). Register this computer again.`);
-      }
+      if (!moved) registrationGone(code);
       return { ok: false, gone: true };
     }
 
@@ -614,7 +622,7 @@ async function ensureRegistration(force, newServerUrl) {
       body   : JSON.stringify({ hospital_code: code, room_number: cfg.room_number, role: cfg.role, device_id: cfg.deviceId, department: cfg.department || null }),
       signal : AbortSignal.timeout(8000),
     });
-    if (reg.status === 404) { if (!moved) registrationGone(`Clinic ${code} could not be found on the server (${url}). Register this computer again.`); return { ok: false, gone: true }; }
+    if (reg.status === 404) { if (!moved) registrationGone(code); return { ok: false, gone: true }; }
     if (!reg.ok) return { ok: false };
     const d = await reg.json().catch(() => ({}));
     if (!d || !d.token) return { ok: false };
@@ -1289,15 +1297,7 @@ function rebuildTrayMenu(config, state) {
     { type: 'separator' },
     { label: 'Quit Panic Alarm', click: quitWithConfirm },
   ] : [
-    { label: registrationNotice ? '⚠️ Panic Alarm — Registration Required' : '🚨 Panic Alarm — Setup Required', enabled: false },
-    ...(registrationNotice ? [{ label: registrationNotice.length > 90 ? registrationNotice.slice(0, 87) + '...' : registrationNotice, enabled: false }] : []),
-    { type: 'separator' },
-    { label: '✏️  Edit User Details / Setup', click: () => {
-        if (app.dock) app.dock.show();
-        if (!setupWindow || setupWindow.isDestroyed()) createSetupWindow();
-        else { setupWindow.show(); setupWindow.focus(); setupWindow.moveTop(); }
-      }
-    },
+    { label: '⚠️ New Client/User Registration Needed', enabled: false },
     { type: 'separator' },
     { label: 'About Us', click: () => brand.showAbout() },
     { label: 'Contact Us', click: () => brand.showContact() },
@@ -1307,7 +1307,7 @@ function rebuildTrayMenu(config, state) {
   tray.setContextMenu(Menu.buildFromTemplate(items));
   tray.setToolTip(config
     ? `Panic Alarm — ${statusLabel} (${config.serverUrl || ''})`
-    : 'Panic Alarm — Click to Setup');
+    : 'Panic Alarm — New Client/User Registration Needed');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1322,7 +1322,6 @@ ipcMain.on('resize-alert', (_e, h) => {
   if (alertPopup && !alertPopup.isDestroyed()) alertPopup.setContentSize(580, height);
 });
 ipcMain.handle('get-device-id',        () => getOrCreateDeviceId());
-ipcMain.handle('get-registration-notice', () => registrationNotice);
 // Edit Details found the saved token rejected: register again silently, then the window retries
 ipcMain.handle('refresh-registration', async (_, serverUrl) => {
   const r = await ensureRegistration(true, serverUrl);
