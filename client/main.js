@@ -330,13 +330,33 @@ function getLastServerHint() {
   }
 }
 
+// A server found through 127.0.0.1 / localhost (client on the server's own PC) is replaced by the address the
+// server itself reports (its LAN IP), so this client shows the same address as every other client.
+// Falls back to the loopback URL if the server does not report a usable address.
+async function toServerLanUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return url; }
+  if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost' && u.hostname !== '[::1]') return url;
+  try {
+    const r = await fetch(`${url}/api/public/server-info`, { signal: AbortSignal.timeout(1200) });
+    if (!r.ok) return url;
+    const info = await r.json();
+    if (!info || typeof info.serverIp !== 'string' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(info.serverIp)) return url;
+    const port = Number(info.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return url;
+    const lan = `http://${info.serverIp}:${port}`;
+    const h = await fetch(`${lan}/health`, { signal: AbortSignal.timeout(1200) });
+    return h.ok ? lan : url;
+  } catch { return url; }
+}
+
 async function discoverServerUrl() {
   // 1. Check saved hint or config
   const hint = getLastServerHint();
   if (hint && hint.serverUrl) {
     try {
       const r = await fetch(`${hint.serverUrl}/health`, { signal: AbortSignal.timeout(1200) });
-      if (r.ok) return hint;
+      if (r.ok) return { ...hint, serverUrl: await toServerLanUrl(hint.serverUrl) };
     } catch {}
   }
   // 2. Auto-discover server on local/intranet ports
@@ -349,7 +369,7 @@ async function discoverServerUrl() {
     try {
       const r = await fetch(`${u}/health`, { signal: AbortSignal.timeout(600) });
       if (r.ok) {
-        return { serverUrl: u, hospitalCode: hint?.hospitalCode || '' };
+        return { serverUrl: await toServerLanUrl(u), hospitalCode: hint?.hospitalCode || '' };
       }
     } catch {}
   }
@@ -388,6 +408,19 @@ function cleanServerUrls(list) {
     } catch { /* not a URL */ }
   }
   return [...new Set(out)];
+}
+// Which address should this client use after the server announced its addresses?  Returns the URL to switch to,
+// or '' when the saved one must stay.
+//   - the saved address is one of the announced ones -> keep it
+//   - anything else (127.0.0.1, localhost, an old IP) -> the first announced address. Every client, including the one
+//     on the server's own PC, therefore shows the same server address.
+function chooseServerUrl(currentUrl, urls) {
+  const list = cleanServerUrls(urls);
+  if (!list.length) return '';
+  let cur;
+  try { cur = new URL(currentUrl); } catch { return list[0]; }
+  if (list.includes(`${cur.protocol}//${cur.host}`)) return '';
+  return list[0];
 }
 function rememberServerAddresses(p) {
   if (!p || typeof p.serverId !== 'string' || p.serverId.length < 8 || p.serverId.length > 64) return;
@@ -687,9 +720,9 @@ function connectSocket(config) {
     lastConnectedAt = Date.now();
     rememberServerAddresses(p);
     if (p && Array.isArray(p.urls) && p.urls.length > 0) {
-      const newPrimary = p.urls[0];
       const currentCfg = loadConfig();
-      if (currentCfg && currentCfg.serverUrl && newPrimary && currentCfg.serverUrl !== newPrimary) {
+      const newPrimary = currentCfg && currentCfg.serverUrl ? chooseServerUrl(currentCfg.serverUrl, p.urls) : '';
+      if (newPrimary) {
         console.log(`[Socket] Syncing server URL: ${currentCfg.serverUrl} -> ${newPrimary}`);
         currentCfg.serverUrl = newPrimary;
         saveConfig(currentCfg);
@@ -707,10 +740,11 @@ function connectSocket(config) {
     if (!data || !data.newUrl) return;
     console.log(`[Socket] Server URL changed event received: ${data.oldUrl} -> ${data.newUrl}`);
     const currentCfg = loadConfig();
-    if (currentCfg) {
-      currentCfg.serverUrl = data.newUrl;
+    const target = currentCfg ? (chooseServerUrl(currentCfg.serverUrl, Array.isArray(data.urls) && data.urls.length ? data.urls : [data.newUrl]) || '') : '';
+    if (currentCfg && target) {
+      currentCfg.serverUrl = target;
       saveConfig(currentCfg);
-      showNotification('Panic Alarm — Server Address Updated', `The Panic Alarm Server address updated to ${data.newUrl}. Connected automatically.`);
+      showNotification('Panic Alarm — Server Address Updated', `The Panic Alarm Server address updated to ${target}. Connected automatically.`);
       if (settingsWindow && !settingsWindow.isDestroyed()) {
         settingsWindow.webContents.send('client-config', withUserButtonPrefs(currentCfg));
       }

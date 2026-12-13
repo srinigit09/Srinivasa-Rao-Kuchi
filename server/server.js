@@ -69,7 +69,14 @@ setInterval(() => {
 
 const app    = express();
 const server = http.createServer(app);
-const io     = new Server(server, { cors: { origin: '*', methods: ['GET','POST','PUT','DELETE'] } });
+// pingInterval/pingTimeout: the socket.io defaults (25 s + 20 s) let a connection that silently died (Wi-Fi drop, sleep,
+// cable pulled) look "online" for up to 45 s, so an alarm sent in that window reaches the station only after it
+// reconnects. 10 s + 5 s finds a dead station within ~15 s and the client reconnects (2-5 s) right away.
+const io     = new Server(server, {
+  cors: { origin: '*', methods: ['GET','POST','PUT','DELETE'] },
+  pingInterval: 10 * 1000,
+  pingTimeout : 5 * 1000,
+});
 
 function readSetting(key) {
   try { const r = getSetting.get(key); return r && r.value != null ? String(r.value) : ''; } catch { return ''; }
